@@ -114,12 +114,11 @@
     <p style="margin-top:0">カップにうすく出る<b>お手本</b>に近づけよう。</p>
     <p style="text-align:left;font-weight:700;margin:12px 0 0">本物のバリスタと同じ3ステップ</p>
     <ol class="howto">
-      <li><b>高い位置から注ぐ</b><small>ミルクはコーヒーの下に沈み、表面は茶色のまま。描く前の土台づくりです。</small></li>
+      <li><b>高い位置から注ぐ</b><small>ミルクはコーヒーの下に沈み、表面は茶色のまま。描く前の土台づくりです。土台が足りないと、白がにじんでぼやけます。</small></li>
       <li><b>低く近づけて白を出す</b><small>注ぎ口を近づけると白い泡が浮きます。左右に小刻みに揺らすと丸が広がります。</small></li>
       <li><b>高く上げて、注いだまま切る</b><small>上から下へサッと通すとハートに。カップがあふれる前に！</small></li>
     </ol>
-    <p style="text-align:left;font-weight:700;margin:12px 0 0">持ち方（利き手を選んでください）</p>
-    <div class="hand"><button id="handR">右利き</button><button id="handL">左利き</button></div>
+    <p style="text-align:left;font-weight:700;margin:12px 0 0">持ち方</p>
     <p style="text-align:left;font-size:13px;color:#6b5a47" id="holdText"></p>
     <p style="text-align:left;font-size:12px;color:#6b5a47">PCはマウスを押している間に注ぎ、ホイールか↑↓キーで高さを変えます。</p>
     <button class="primary" id="startBtn">はじめる</button>
@@ -147,6 +146,8 @@
   const R = N / 2 - 3;           // カップの内側半径（格子単位）
   const SIZE = N * N;
   let NOTCH = 12, CLOSE = 1.2;
+  // 土台: 白が初めて浮いた時のカップの量。足りないほど白の輪郭がにじむ
+  let baseLevel = -1, baseLack = 0;
   const CAPACITY = 440;          // 満杯までの注ぎ量
   // 切る動きの調整値: PULL=流れが表面を引っぱる強さ, THIN=細い注ぎで残る白線, CONV=流れに両側の泡が引き込まれる強さ
   let PULL = 0.9, PULL_W = 4, THIN = 0.7, CONV = 0.8, CONV_W = 12, CONV_L = 9, CONV_START = 26, PULL2 = 0.2, PULL2_W = 9, CONV_BEHIND = 999;
@@ -246,6 +247,7 @@
     // 速く動かすほど細い注ぎになる
     const thin = Math.max(0.04, Math.min(1, 1 - pour.speed / 1.2));
     const white = low * thin * amount;
+    if (baseLevel < 0 && white > 0.15) { baseLevel = level; baseLack = Math.max(0, Math.min(1, (0.3 - level) / 0.22)); }
     // 揺らし: 左右の切り返しを数える
     if (Math.abs(mx) > 0.25 && Math.sign(mx) !== Math.sign(pour.lastMx)) { pour.wig += 1; pour.lastMx = mx; }
     pour.wig *= 0.97;
@@ -384,10 +386,16 @@
       const mz = sample(mix, gx, gy) * 0.55;
       cr += (178 - cr) * mz; cg += (128 - cg) * mz; cb += (84 - cb) * mz;
       // ミルクとの境目はやや濃い茶色のふち
-      const m = sample(d, gx, gy);
-      const edge = smooth(0.12, 0.35, m) * (1 - smooth(0.45, 0.7, m));
+      let m = sample(d, gx, gy);
+      if (baseLack > 0) {
+        // 土台が足りないと泡がなじまず、白の輪郭がにじんでぼやける
+        const br = 1 + 3 * baseLack;
+        m = (m * 2 + sample(d, gx - br, gy) + sample(d, gx + br, gy) + sample(d, gx, gy - br) + sample(d, gx, gy + br)) / 6;
+      }
+      const edge = smooth(0.12, 0.35, m) * (1 - smooth(0.45, 0.7, m)) * (1 - baseLack);
       cr -= 28 * edge; cg -= 20 * edge; cb -= 12 * edge;
-      const t = smooth(0.38, 0.62, m);
+      const sw = 0.32 * baseLack;
+      const t = smooth(0.38 - sw, 0.62 + sw, m) * (1 - 0.18 * baseLack);
       let r = cr + (250 - cr) * t, gg = cg + (244 - cg) * t, b = cb + (230 - cb) * t;
       if (guideOn && TARGET) {
         // お手本の輪郭線: コーヒーの上では白っぽく、ミルクの上では茶色っぽく見せる
@@ -824,7 +832,7 @@
     resetSim(); poured = 0; pour.active = false; playing = true; finished = false;
     overflow = false; pour.cutDone = false; pour.wig = 0; setHeight(1); guideOn = true;
     tiltBase = null; gammaBase = null; wobRaw = 0; tilt = 0; tiltRaw = 0; pour.x = pour.px = 64; pour.y = pour.py = 56; idleAfterCut = 0;
-    lockPt.x = 64; lockPt.y = 56; lockPt.locked = false; swiping = false; pour.releasing = false;
+    lockPt.x = 64; lockPt.y = 56; lockPt.locked = false; swiping = false; pour.releasing = false; baseLevel = -1; baseLack = 0;
     let seen = false; try { seen = localStorage.getItem('latteDemoSeen') === '1'; } catch (_) {}
     showDemo = !seen;
     document.getElementById('resultOverlay').classList.remove('show');
@@ -838,13 +846,16 @@
     render();
     const res = evaluate();
     if (overflow) { res.score = Math.max(1, Math.round(res.score * 0.4)); res.title = 'あふれちゃった'; }
+    if (baseLack > 0.05) res.score = Math.max(1, Math.round(res.score * (1 - 0.3 * baseLack)));
+    if (baseLack > 0.3 && res.title === '見事なハート') res.title = 'にじんだハート';
     res.rank = rankOf(res.score);
     lastResult = res;
     const c = makeResultImage(res);
     document.getElementById('resultImg').src = c.toDataURL('image/jpeg', 0.9);
     c.toBlob(b => { resultBlob = b; }, 'image/png');
     document.getElementById('resultBreakdown').textContent =
-      (overflow ? 'カップからあふれました（切るのが遅かった） ・ ' : '') + `お手本との一致 ${Math.round(res.match * 100)}% ・ 左右対称 ${Math.round(res.sym * 100)}%`;
+      (overflow ? 'カップからあふれました（切るのが遅かった） ・ ' : '') +
+      (baseLack > 0.3 ? '土台が足りず白がにじんだ ・ ' : baseLack > 0.05 ? '土台がもう少し欲しい ・ ' : baseLevel >= 0 ? '土台ばっちり ・ ' : '') + `お手本との一致 ${Math.round(res.match * 100)}% ・ 左右対称 ${Math.round(res.sym * 100)}%`;
     updateShareLink();
     document.getElementById('resultOverlay').classList.add('show');
   }
@@ -900,7 +911,7 @@
       html = tm ? '④ スマホをまっすぐ戻すと完成！<small>傾けたままだとあふれます</small>' : '④ 指を離すと完成！<small>触れ続けるとあふれます</small>';
     } else if (zone === 0) {
       if (pour.active && h < 0.45) { key = '0w' + tm; html = tm ? '① まだ早い！傾けすぎです<small>浅いうちにたっぷり注ぐと真っ白になります</small>' : '① まだ早い！高さレバーを上げよう<small>浅いうちに近づけると真っ白になります</small>'; }
-      else { key = '0' + tm + lockPt.locked; html = tm ? (lockPt.locked ? '① 少しだけ傾けて、細く注ごう<small>ミルクは沈んで茶色のまま。土台づくりです</small>' : '① カップに触れて注ぐ位置を決め、スマホを少し傾けよう<small>注ぎ始めると位置は固定されます</small>') : '① 高くして、カップの真ん中に触れて注ごう<small>ミルクは沈んで茶色のまま。土台づくりです</small>'; }
+      else { key = '0' + tm + lockPt.locked; html = tm ? (lockPt.locked ? '① 少しだけ傾けて、細く注ごう<small>ミルクは沈んで茶色のまま。ゲージの①が埋まるまで土台づくり</small>' : '① カップに触れて注ぐ位置を決め、スマホを少し傾けよう<small>注ぎ始めると位置は固定されます</small>') : '① 高くして、カップの真ん中に触れて注ごう<small>ミルクは沈んで茶色のまま。ゲージの①が埋まるまで土台づくり</small>'; }
     } else if (zone === 1) {
       if (h > 0.55) { key = '1h' + tm; html = tm ? '② もう少し傾けて、白を出そう<small>傾けすぎると一気に広がります</small>' : '② 高さレバーを下げて、低く近づけよう<small>近づけると白い泡が浮きます</small>'; }
       else { key = '1' + tm; html = tm ? '② お手本の丸まで白を広げよう<small>スマホを左右に小さく揺らすと広がります</small>' : '② お手本の丸まで白を広げよう<small>指を左右に小刻みに動かすと広がります</small>'; }
@@ -925,17 +936,12 @@
   function setHand(h) {
     const lefty = h === 'L';
     document.body.classList.toggle('lefty', lefty);
-    document.getElementById('handR').classList.toggle('sel', !lefty);
-    document.getElementById('handL').classList.toggle('sel', lefty);
     const hold = lefty ? ['右手', '左手', '右端'] : ['左手', '右手', '左端'];
     document.getElementById('holdText').innerHTML = isTouch
       ? `${hold[0]}でスマホを持ち、<b>${hold[1]}の人さし指でカップに触れて注ぐ位置</b>を決め、<b>スマホをピッチャーのように向こうへ傾ける</b>とミルクが出ます。少し傾ける＝細く出て沈む、もう少し傾ける＝白が浮く。最後は<b>指でカップを上から下へなぞって切ります</b>。<br>傾きセンサーが使えない機種では、${hold[0]}の親指で${hold[2]}のレバーを動かして高さを変えます。`
       : `${hold[0]}でスマホを持ち、<b>${hold[0]}の親指で${hold[2]}のレバー</b>（ピッチャーの高さ）を動かします。<b>${hold[1]}の人さし指でカップに触れている間</b>、触れた所にミルクが注がれます。`;
-    try { localStorage.setItem('latteHand', h); } catch (_) {}
     layout();
   }
-  document.getElementById('handR').onclick = () => setHand('R');
-  document.getElementById('handL').onclick = () => setHand('L');
 
   // ---------- ループ ----------
   let acc = 0, last = performance.now();
@@ -965,8 +971,8 @@
 
   window.addEventListener('resize', layout);
   generateTarget(); layout(); drawPreview(); setThumb(1, false);
-  { let h = 'R'; try { h = localStorage.getItem('latteHand') || 'R'; } catch (_) {} setHand(h); }
-  window.__latte = { setClose: (n, c) => { NOTCH = n; CLOSE = c; }, setPull: (v, w, t, c, cw, cl, cst) => { PULL = v; if (w) PULL_W = w; if (t) THIN = t; if (c !== undefined) CONV = c; if (cw) CONV_W = cw; if (cl) CONV_L = cl; if (cst !== undefined) CONV_START = cst; }, setPull2: (a, w, cb) => { PULL2 = a; PULL2_W = w; if (cb) CONV_BEHIND = cb; }, step, pour, evaluate, get d() { return d; }, N, newGame, finish, get poured() { return poured; }, setHeight, get overflow() { return overflow; }, setGuide: v => { guideOn = v; }, setTiltMode, get tiltMode() { return tiltMode; },  get TARGET() { return TARGET; } };
+  setHand('R');   // バーは左側に固定
+  window.__latte = { setClose: (n, c) => { NOTCH = n; CLOSE = c; }, setPull: (v, w, t, c, cw, cl, cst) => { PULL = v; if (w) PULL_W = w; if (t) THIN = t; if (c !== undefined) CONV = c; if (cw) CONV_W = cw; if (cl) CONV_L = cl; if (cst !== undefined) CONV_START = cst; }, setPull2: (a, w, cb) => { PULL2 = a; PULL2_W = w; if (cb) CONV_BEHIND = cb; }, step, pour, evaluate, get d() { return d; }, N, newGame, finish, get poured() { return poured; }, setHeight, get overflow() { return overflow; }, setGuide: v => { guideOn = v; }, setTiltMode, get tiltMode() { return tiltMode; },  get TARGET() { return TARGET; }, get baseLack() { return baseLack; } };
   requestAnimationFrame(loop);
 })();
 </script>
