@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>ラテアート・シミュレーター</title>
+<meta name="description" content="指でミルクを注いでラテアートを描く、1分で遊べるバリスタ体験。">
+<style>
+  :root {
+    --bg: #2b1d14;
+    --panel: #f6efe4;
+    --ink: #2b1d14;
+    --accent: #c0392b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg); color: #f6efe4;
+    font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic", system-ui, sans-serif;
+    overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  #app { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; }
+  header { width: 100%; max-width: 560px; padding: calc(14px + env(safe-area-inset-top)) 16px 6px; }
+  h1 { font-size: 18px; margin: 0 0 8px; letter-spacing: .05em; }
+  .gauge-head { font-size: 12px; opacity: .8; display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .gauge { position: relative; height: 12px; background: rgba(255,255,255,.15); border-radius: 6px; overflow: hidden; }
+  .gauge > #gaugeBar { height: 100%; width: 0; background: #f6efe4; transition: width .1s linear, background .2s; }
+  .gauge > #gaugeBar.warn { background: #e0705f; }
+  .gauge .tick { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(43,29,20,.6); }
+  .zones { display: flex; font-size: 11px; margin-top: 4px; }
+  .zones span { opacity: .45; transition: opacity .2s; }
+  .zones span.on { opacity: 1; font-weight: 700; }
+  #stage { flex: 1; width: 100%; max-width: 560px; position: relative; display: flex; align-items: center; justify-content: center; min-height: 0; padding-left: 64px; }
+  body.lefty #stage { padding-left: 0; padding-right: 64px; }
+  /* ピッチャーの高さレバー（右手の親指で操作） */
+  body.lefty #lever { left: auto; right: 10px; }
+  #lever { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); height: min(70%, 340px); width: 52px;
+    display: flex; flex-direction: column; align-items: center; touch-action: none; }
+  #lever .lab { font-size: 12px; font-weight: 700; opacity: .85; padding: 4px 0; }
+  #lever .track { position: relative; flex: 1; width: 14px; border-radius: 7px; margin: 24px 0;
+    background: linear-gradient(#8a6a4f, #f6efe4); }
+  #lever .thumb { position: absolute; left: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%;
+    background: #f6efe4; border: 3px solid #2b1d14; box-shadow: 0 2px 8px rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center;
+    color: #2b1d14; font-size: 11px; font-weight: 800; }
+  body.tilt #lever { pointer-events: none; }
+  body.tilt #lever .thumb { width: 38px; height: 38px; margin: -19px 0 0 -19px; transition: top .08s linear; }
+  #lever .thumb.demo { box-shadow: 0 0 0 6px rgba(246,239,228,.35); transition: top .35s ease; }
+  #lever .cap { font-size: 10px; opacity: .6; margin-top: 4px; text-align: center; line-height: 1.3; }
+  canvas#cup { display: block; touch-action: none; }
+  footer { width: 100%; max-width: 560px; padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; gap: 10px; }
+  button {
+    font: inherit; font-weight: 700; font-size: 16px; border-radius: 999px; padding: 14px 18px; cursor: pointer;
+    border: 2px solid var(--panel); background: transparent; color: var(--panel); flex: 1;
+  }
+  button.primary { background: var(--panel); color: var(--ink); }
+  button:disabled { opacity: .35; cursor: default; }
+  .hint { position: absolute; left: 0; right: 0; text-align: center; font-size: 13px; opacity: .8; pointer-events: none; }
+
+  .overlay {
+    position: fixed; inset: 0; background: rgba(20,12,8,.82); display: none;
+    align-items: center; justify-content: center; padding: 16px; z-index: 10; overflow-y: auto;
+  }
+  .overlay.show { display: flex; }
+  .card {
+    background: var(--panel); color: var(--ink); border-radius: 20px; width: 100%; max-width: 400px;
+    padding: 20px; text-align: center; margin: auto;
+  }
+  .card h2 { margin: 4px 0 8px; font-size: 22px; }
+  .card p { margin: 6px 0; line-height: 1.6; font-size: 14px; }
+  .card button, .card .btn { width: 100%; margin-top: 10px; border-color: var(--ink); color: var(--ink); }
+  .card button.primary, .card .btn.primary { background: var(--ink); color: var(--panel); }
+  .btn { display: block; text-decoration: none; font-weight: 700; font-size: 16px; border-radius: 999px; padding: 14px 18px; border: 2px solid; }
+  /* 広告枠: AdSense では誤クリックを誘う配置が禁止されているため、ボタン群から離して最上部に置く */
+  .ad-slot {
+    min-height: 120px; border: 1px dashed #b9a88f; border-radius: 10px; display: flex; align-items: center;
+    justify-content: center; color: #9a8a73; font-size: 12px; margin-bottom: 18px;
+  }
+  #resultImg { width: 100%; border-radius: 12px; display: block; }
+  .score { font-size: 44px; font-weight: 800; margin: 8px 0 0; }
+  .rank { display: inline-block; color: var(--accent); border: 3px solid var(--accent); padding: 2px 10px; font-weight: 800; transform: rotate(-4deg); margin: 4px 0 6px; }
+  .breakdown { font-size: 12px; color: #6b5a47; }
+  .guide { width: 100%; max-width: 560px; min-height: 48px; padding: 6px 16px 0; text-align: center; font-size: 15px; font-weight: 700; line-height: 1.5; }
+  .guide small { display: block; font-size: 12px; font-weight: 400; opacity: .7; }
+  .howto { text-align: left; font-size: 14px; padding-left: 1.2em; }
+  .howto li { margin: 8px 0; line-height: 1.5; }
+  .hand { display: flex; gap: 8px; margin: 10px 0 0; }
+  .hand button { margin-top: 0; padding: 10px; font-size: 14px; background: transparent; }
+  .hand button.sel { background: var(--ink); color: var(--panel); }
+  .howto small { display: block; color: #6b5a47; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>ラテアート・シミュレーター</h1>
+    <div class="gauge-head"><span>カップの量（あふれる前に描き切ろう）</span><span id="gaugeText">0%</span></div>
+    <div class="gauge"><div id="gaugeBar"></div><div class="tick" style="left:35%"></div><div class="tick" style="left:80%"></div></div>
+    <div class="zones"><span id="z0" style="width:35%">① 土台</span><span id="z1" style="width:45%">② 描く</span><span id="z2" style="width:20%">③ 切る</span></div>
+  </header>
+  <div id="stage"><canvas id="cup"></canvas>
+    <div id="lever"><span class="lab" id="labTop">高い</span><div class="track"><div class="thumb" id="thumb">高さ</div></div><span class="lab" id="labBot">低い</span><span class="cap" id="leverCap">ピッチャー<br>の高さ</span></div>
+  </div>
+  <div id="guide" class="guide"></div>
+  <footer>
+    <button id="resetBtn">やり直す</button>
+    <button id="doneBtn" class="primary" disabled>完成</button>
+  </footer>
+</div>
+
+<div class="overlay show" id="titleOverlay">
+  <div class="card">
+    <p style="margin:0;font-size:13px;color:#6b5a47">今日のお題</p>
+    <h2>ハート</h2>
+    <canvas id="preview" width="320" height="320" style="width:140px;height:140px;display:block;margin:4px auto"></canvas>
+    <p style="margin-top:0">カップにうすく出る<b>お手本</b>に近づけよう。</p>
+    <p style="text-align:left;font-weight:700;margin:12px 0 0">本物のバリスタと同じ3ステップ</p>
+    <ol class="howto">
+      <li><b>高い位置から注ぐ</b><small>ミルクはコーヒーの下に沈み、表面は茶色のまま。描く前の土台づくりです。</small></li>
+      <li><b>低く近づけて白を出す</b><small>注ぎ口を近づけると白い泡が浮きます。左右に小刻みに揺らすと丸が広がります。</small></li>
+      <li><b>高く上げて、注いだまま切る</b><small>上から下へサッと通すとハートに。カップがあふれる前に！</small></li>
+    </ol>
+    <p style="text-align:left;font-weight:700;margin:12px 0 0">持ち方（利き手を選んでください）</p>
+    <div class="hand"><button id="handR">右利き</button><button id="handL">左利き</button></div>
+    <p style="text-align:left;font-size:13px;color:#6b5a47" id="holdText"></p>
+    <p style="text-align:left;font-size:12px;color:#6b5a47">PCはマウスを押している間に注ぎ、ホイールか↑↓キーで高さを変えます。</p>
+    <button class="primary" id="startBtn">はじめる</button>
+  </div>
+</div>
+
+<div class="overlay" id="resultOverlay">
+  <div class="card">
+    <div class="ad-slot">広告スペース（AdSense 審査後に設置）</div>
+    <img id="resultImg" alt="あなたのラテアート">
+    <p class="breakdown" id="resultBreakdown" style="margin-top:12px"></p>
+    <a class="btn primary" id="shareBtn" href="#" target="_blank" rel="noopener">結果をシェア</a>
+    <button id="saveBtn">画像を保存</button>
+    <button id="againBtn">もう一杯つくる</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ---------- シミュレーション（真上から見たカップ表面の2D流体もどき） ----------
+  const N = 128;                 // 格子の解像度
+  const C = N / 2;               // カップ中心
+  const R = N / 2 - 3;           // カップの内側半径（格子単位）
+  const SIZE = N * N;
+  const CAPACITY = 440;          // 満杯までの注ぎ量
+  // 切る動きの調整値: PULL=流れが表面を引っぱる強さ, THIN=細い注ぎで残る白線, CONV=流れに両側の泡が引き込まれる強さ
+  let PULL = 0.9, PULL_W = 4, THIN = 0.7, CONV = 0.8, CONV_W = 12, CONV_L = 9, CONV_START = 26, PULL2 = 0.2, PULL2_W = 9, CONV_BEHIND = 999;
+
+  let vx, vy, d, tx, ty, mix, tmp, tmp2;
+  const inside = new Uint8Array(SIZE);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    inside[j * N + i] = Math.hypot(i + .5 - C, j + .5 - C) < R ? 1 : 0;
+  }
+
+  // クレマ（エスプレッソの泡）の模様用ノイズ
+  const NOISE = new Float32Array(SIZE);
+  (function makeNoise() {
+    let seed = 12345;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const base = new Float32Array(SIZE).map(() => rnd());
+    for (let pass = 0; pass < 3; pass++) {
+      const src = pass === 0 ? base : NOISE.slice();
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        let s = 0, n = 0;
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+          const ii = (i + di + N) % N, jj = (j + dj + N) % N;
+          s += src[jj * N + ii]; n++;
+        }
+        NOISE[j * N + i] = s / n;
+      }
+    }
+    for (let k = 0; k < SIZE; k++) NOISE[k] = NOISE[k] * 0.7 + base[k] * 0.3;
+  })();
+
+  function resetSim() {
+    vx = new Float32Array(SIZE); vy = new Float32Array(SIZE);
+    d = new Float32Array(SIZE);
+    tx = new Float32Array(SIZE); ty = new Float32Array(SIZE);
+    mix = new Float32Array(SIZE);
+    tmp = new Float32Array(SIZE); tmp2 = new Float32Array(SIZE);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { tx[j * N + i] = i; ty[j * N + i] = j; }
+  }
+
+  function sample(f, x, y) {
+    if (x < 0) x = 0; else if (x > N - 1.001) x = N - 1.001;
+    if (y < 0) y = 0; else if (y > N - 1.001) y = N - 1.001;
+    const i = x | 0, j = y | 0, fx = x - i, fy = y - j, k = j * N + i;
+    return (f[k] * (1 - fx) + f[k + 1] * fx) * (1 - fy) + (f[k + N] * (1 - fx) + f[k + N + 1] * fx) * fy;
+  }
+
+  // セミラグランジュ移流: 各セルの値を「流れてきた元の位置」から取る
+  function advect(dst, src) {
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const k = j * N + i;
+      if (!inside[k]) { dst[k] = src[k]; continue; }
+      dst[k] = sample(src, i - vx[k], j - vy[k]);
+    }
+  }
+
+  function blur(f, amount) {
+    for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
+      const k = j * N + i;
+      tmp2[k] = f[k] * (1 - amount) + (f[k - 1] + f[k + 1] + f[k - N] + f[k + N]) * (amount / 4);
+    }
+    for (let k = 0; k < SIZE; k++) if (inside[k]) f[k] = tmp2[k];
+  }
+
+  let poured = 0;
+  let TARGET = null;   // お手本のハート（実際に作れる形をシミュレーションで作っておく）
+  let guideOn = false;
+  let tiltMode = false;
+  const pour = { flow: 1, active: false, x: 0, y: 0, px: 0, py: 0, speed: 0, hold: 0, height: 1, wig: 0, lastMx: 0, cutLen: 0, cutDone: false };
+  let overflow = false;
+
+  function addSource() {
+    if (!pour.active) return;
+    const mx = pour.x - pour.px, my = pour.y - pour.py;
+    pour.px = pour.x; pour.py = pour.y;
+    // 指の速さは数フレームでならす（タッチイベントの間隔のばらつき対策）
+    pour.speed = pour.speed * 0.8 + Math.hypot(mx, my) * 0.2;
+    // 押した直後はミルクが出始めるまで少し間がある
+    pour.hold++;
+    const amount = Math.min(1, pour.hold / 12) * (tiltMode ? pour.flow : 1);
+    const pullOn = Math.min(1, pour.hold / 3);   // 表面を引っぱる力はすぐに効く
+    poured += amount;
+    const level = poured / CAPACITY;
+    // 高さ: 低いほど白い泡が表面に浮く。高いとミルクは沈む
+    const low = Math.max(0, Math.min(1, (0.55 - pour.height) / 0.45));
+    // 速く動かすほど細い注ぎになる
+    const thin = Math.max(0.04, Math.min(1, 1 - pour.speed / 1.2));
+    const white = low * thin * amount;
+    // 揺らし: 左右の切り返しを数える
+    if (Math.abs(mx) > 0.25 && Math.sign(mx) !== Math.sign(pour.lastMx)) { pour.wig += 1; pour.lastMx = mx; }
+    pour.wig *= 0.97;
+    const wiggle = Math.min(1, pour.wig / 4);
+    // 切る: 高めの位置で速く動かした距離
+    if (pour.height > 0.45 && pour.speed > 0.6) { pour.cutLen += Math.hypot(mx, my); if (pour.cutLen > 15 && level > 0.5) pour.cutDone = true; }
+    // 液面が浅いうちに近づけると、白が一気に広がって真っ白になる
+    const early = level < 0.3 ? (0.3 - level) / 0.3 : 0;
+    const sigD = (2.2 + white * 1.6) * (1 + early);
+    const sigP = 6.0;
+    const r = Math.ceil(sigP * 2.5 * (1 + early));
+    const mlen = Math.hypot(mx, my), ux = mlen ? mx / mlen : 0, uy = mlen ? my / mlen : 0;
+    const cutting = pour.speed > 0.6 && thin < 0.7 && mlen > 0 && pour.cutLen > CONV_START;
+    const ci = Math.round(pour.x), cj = Math.round(pour.y);
+    for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
+      if (i < 0 || j < 0 || i >= N || j >= N) continue;
+      const k = j * N + i;
+      if (!inside[k]) continue;
+      const dx = i - pour.x, dy = j - pour.y, dist2 = dx * dx + dy * dy, dist = Math.sqrt(dist2) + 1e-4;
+      const wD = Math.exp(-dist2 / (2 * sigD * sigD));
+      const wP = Math.exp(-dist2 / (2 * sigP * sigP * (1 + early) * (1 + early)));
+      d[k] = Math.min(1, d[k] + wD * white * white * 0.9);
+      // 高い位置から注ぐと、沈んだミルクでクレマが少し明るくなる
+      mix[k] = Math.min(1, mix[k] + wP * (1 - low) * amount * 0.012);
+      // 細い注ぎ: ミルクの中を通るときだけ細い白線が残る（ハートの中心線）
+      if (thin < 0.6) {
+        const near = Math.max(d[k], sample(d, i - 3, j), sample(d, i + 3, j));
+        d[k] = Math.min(1, d[k] + Math.exp(-dist2 / 3) * near * THIN * amount);
+      }
+      // 注ぎ口から放射状に押し広げる（新しいミルクが古いミルクを外へ押す）
+      const push = 0.55 * white * Math.min(1, dist / 2.5) * (1 + 1.2 * wiggle) * (1 + 2.5 * early);
+      vx[k] += wP * (dx / dist) * push;
+      vy[k] += wP * (dy / dist) * push;
+      // 指の動きで表面を引っぱる（ハートの切り込み）
+      const wC = Math.exp(-dist2 / (2 * PULL_W * PULL_W));
+      const wC2 = Math.exp(-dist2 / (2 * PULL2_W * PULL2_W));
+      vx[k] += (wC * PULL + wC2 * PULL2) * mx * pullOn;
+      vy[k] += (wC * PULL + wC2 * PULL2) * my * pullOn;
+      // 細い注ぎで素早く動かすと、流れに両側の泡が引き込まれる（ハートの下側が V 字に絞られる）
+      if (cutting) {
+        const perp = dx * -uy + dy * ux, along = dx * ux + dy * uy;
+        const wV = (along < -3 && pour.cutLen < CONV_BEHIND) ? 0 : Math.exp(-perp * perp / (2 * CONV_W * CONV_W)) * Math.exp(-along * along / (2 * CONV_L * CONV_L));
+        const sgn = perp > 0 ? 1 : -1;
+        const f = wV * CONV * Math.min(1, Math.abs(perp) / 2);
+        vx[k] -= sgn * -uy * f; vy[k] -= sgn * ux * f;
+      }
+    }
+  }
+
+  function generateTarget() {
+    resetSim(); poured = 0;
+    // お手本も本物と同じ手順で作る: 高く注いで土台 → 低くして白を出す → 高く上げて切る
+    Object.assign(pour, { active: true, x: 64, px: 64, y: 56, py: 56, hold: 0, speed: 0, height: 1, wig: 0, cutLen: 0 });
+    for (let i = 0; i < 160; i++) step();
+    pour.height = 0;
+    for (let i = 0; i < 190; i++) step();
+    pour.active = false; for (let i = 0; i < 10; i++) step();
+    Object.assign(pour, { active: true, x: 64, px: 64, y: 22, py: 22, hold: 0, speed: 0, height: 1, cutLen: 0 });
+    for (let i = 0; i < 30; i++) { pour.y += 2.2; step(); }
+    pour.active = false; for (let i = 0; i < 50; i++) step();
+    TARGET = d.slice();
+    resetSim(); poured = 0; pour.height = 1;
+  }
+
+  function step() {
+    addSource();
+    // 速度の上限
+    for (let k = 0; k < SIZE; k++) {
+      const s = Math.hypot(vx[k], vy[k]);
+      if (s > 2.5) { vx[k] *= 2.5 / s; vy[k] *= 2.5 / s; }
+    }
+    advect(tmp, vx); [vx, tmp] = [tmp, vx];
+    advect(tmp, vy); [vy, tmp] = [tmp, vy];
+    blur(vx, 0.5); blur(vy, 0.5);
+    advect(tmp, d); [d, tmp] = [tmp, d];
+    advect(tmp, tx); [tx, tmp] = [tmp, tx];
+    advect(tmp, ty); [ty, tmp] = [tmp, ty];
+    advect(tmp, mix); [mix, tmp] = [tmp, mix];
+    for (let k = 0; k < SIZE; k++) {
+      if (!inside[k]) { vx[k] = vy[k] = 0; d[k] = 0; continue; }
+      vx[k] *= 0.93; vy[k] *= 0.93;
+    }
+    // カップの壁で外向きの流れを止める
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const k = j * N + i;
+      if (!inside[k]) continue;
+      const dx = i + .5 - C, dy = j + .5 - C, dist = Math.hypot(dx, dy);
+      if (dist > R - 3) {
+        const nx = dx / dist, ny = dy / dist, out = vx[k] * nx + vy[k] * ny;
+        if (out > 0) { vx[k] -= out * nx; vy[k] -= out * ny; }
+      }
+    }
+  }
+
+  // ---------- 描画 ----------
+  const canvas = document.getElementById('cup');
+  const ctx = canvas.getContext('2d');
+  const M = N * 2;               // 描画は格子の2倍の解像度でなめらかに
+  const surf = document.createElement('canvas');
+  surf.width = surf.height = M;
+  const sctx = surf.getContext('2d');
+  const img = sctx.createImageData(M, M);
+
+  const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+  function paintSurface() {
+    const p = img.data;
+    for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) {
+      const o = (y * M + x) * 4;
+      const gx = (x + .5) / 2 - .5, gy = (y + .5) / 2 - .5;
+      // クレマの色: 元の位置（tx,ty）で決まるので、流れに合わせて模様が伸びる
+      const ox = sample(tx, gx, gy), oy = sample(ty, gx, gy);
+      const rr = Math.hypot(ox + .5 - C, oy + .5 - C) / R;
+      const n = sample(NOISE, ox, oy);
+      const shade = 0.78 + 0.35 * (1 - rr * rr) + (n - 0.5) * 0.9;
+      let cr = 128 * shade, cg = 74 * shade, cb = 36 * shade;
+      const mz = sample(mix, gx, gy) * 0.55;
+      cr += (178 - cr) * mz; cg += (128 - cg) * mz; cb += (84 - cb) * mz;
+      // ミルクとの境目はやや濃い茶色のふち
+      const m = sample(d, gx, gy);
+      const edge = smooth(0.12, 0.35, m) * (1 - smooth(0.45, 0.7, m));
+      cr -= 28 * edge; cg -= 20 * edge; cb -= 12 * edge;
+      const t = smooth(0.38, 0.62, m);
+      let r = cr + (250 - cr) * t, gg = cg + (244 - cg) * t, b = cb + (230 - cb) * t;
+      if (guideOn && TARGET) {
+        // お手本の輪郭線: コーヒーの上では白っぽく、ミルクの上では茶色っぽく見せる
+        const tv = sample(TARGET, gx, gy);
+        const line = Math.max(0, 1 - Math.abs(tv - 0.5) / 0.13);
+        if (line > 0) {
+          const a = Math.min(1, line * 1.3) * (t > 0.5 ? 0.5 : 0.75);
+          const lr = t > 0.5 ? 150 : 255, lg = t > 0.5 ? 105 : 250, lb = t > 0.5 ? 70 : 240;
+          r += (lr - r) * a; gg += (lg - gg) * a; b += (lb - b) * a;
+        } else if (tv > 0.5 && t < 0.5) {
+          r += (255 - r) * 0.08; gg += (250 - gg) * 0.08; b += (240 - b) * 0.08;
+        }
+      }
+      p[o] = r; p[o + 1] = gg; p[o + 2] = b;
+      p[o + 3] = 255;
+    }
+    sctx.putImageData(img, 0, 0);
+  }
+
+  function drawCup(g, cx, cy, size, withSaucer = true) {
+    const rimOuter = size * 0.40, rimInner = size * 0.40 * (R / (N / 2)) * 0.93;
+    if (withSaucer) {
+      g.save();
+      g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = size * 0.05; g.shadowOffsetY = size * 0.015;
+      g.fillStyle = '#efe8de';
+      g.beginPath(); g.arc(cx, cy, size * 0.49, 0, Math.PI * 2); g.fill();
+      g.restore();
+      g.strokeStyle = 'rgba(0,0,0,.06)'; g.lineWidth = size * 0.01;
+      g.beginPath(); g.arc(cx, cy, size * 0.44, 0, Math.PI * 2); g.stroke();
+      // 取っ手
+      g.save();
+      g.fillStyle = '#fbf8f3';
+      g.shadowColor = 'rgba(0,0,0,.2)'; g.shadowBlur = size * 0.02;
+      g.beginPath();
+      g.ellipse(cx + rimOuter + size * 0.03, cy, size * 0.055, size * 0.04, 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = size * 0.03; g.shadowOffsetY = size * 0.01;
+    g.fillStyle = '#fdfbf7';
+    g.beginPath(); g.arc(cx, cy, rimOuter, 0, Math.PI * 2); g.fill();
+    g.restore();
+    // コーヒー表面
+    g.save();
+    g.beginPath(); g.arc(cx, cy, rimInner, 0, Math.PI * 2); g.clip();
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    const s = rimInner * 2 * (N / 2) / R;
+    g.drawImage(surf, cx - s / 2, cy - s / 2, s, s);
+    // 内側の影とつや
+    const grad = g.createRadialGradient(cx, cy, rimInner * 0.75, cx, cy, rimInner);
+    grad.addColorStop(0, 'rgba(0,0,0,0)'); grad.addColorStop(1, 'rgba(40,20,5,.35)');
+    g.fillStyle = grad; g.fillRect(cx - rimInner, cy - rimInner, rimInner * 2, rimInner * 2);
+    g.restore();
+    g.strokeStyle = 'rgba(0,0,0,.08)'; g.lineWidth = Math.max(1, size * 0.004);
+    g.beginPath(); g.arc(cx, cy, rimInner, 0, Math.PI * 2); g.stroke();
+    return { rimInner };
+  }
+
+  let view = { size: 300, cx: 150, cy: 150, rimInner: 100 };
+  function layout() {
+    const stage = document.getElementById('stage');
+    const size = Math.min(stage.clientWidth - 64 - 12, stage.clientHeight - 8, 500);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.style.width = canvas.style.height = size + 'px';
+    canvas.width = canvas.height = Math.round(size * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    view.size = size; view.cx = size / 2; view.cy = size / 2;
+  }
+
+  function render() {
+    paintSurface();
+    ctx.clearRect(0, 0, view.size, view.size);
+    const r = drawCup(ctx, view.cx, view.cy, view.size);
+    view.rimInner = r.rimInner;
+    // 注いでいる位置の目印
+    if (pour.active) {
+      // ミルクの流れ: 高いほど細く、注ぎ口の影が離れる
+      const p = toScreen(pour.x, pour.y), h = pour.height;
+      const w = view.size * (0.012 + 0.03 * (1 - h)) * Math.max(0.35, 1 - pour.speed / 2);
+      const lift = view.size * (0.02 + 0.09 * h);
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,.18)';
+      ctx.beginPath(); ctx.ellipse(p.x + lift * 0.5, p.y + lift * 0.35, w * 1.6, w * 1.1, 0, 0, Math.PI * 2); ctx.fill();
+      const g = ctx.createLinearGradient(p.x, p.y - lift, p.x, p.y);
+      g.addColorStop(0, 'rgba(250,244,232,.15)'); g.addColorStop(1, 'rgba(250,244,232,.95)');
+      ctx.strokeStyle = g; ctx.lineWidth = w; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(p.x - lift * 0.15, p.y - lift); ctx.lineTo(p.x, p.y); ctx.stroke();
+      ctx.restore();
+    }
+    if (playing && showDemo) drawDemo(performance.now());
+  }
+
+  // 最初の1回だけ出す見本の動き（高く注ぐ → 低くして白 → 高くしてサッと切る）
+  let showDemo = false;
+  function drawDemo(now) {
+    const T = (now % 4200) / 1000;
+    let gy = 58, press = 1, alpha = 1, label = '', lever = 1;
+    const tm = tiltMode;
+    if (T < 1.4) { label = tm ? '① 少し傾けて細く' : '① 高くして注ぐ'; lever = 1; }
+    else if (T < 2.8) { label = tm ? '② 大きく傾けて白を出す' : '② 低くして白を出す'; lever = 0; }
+    else if (T < 3.0) { const u = (T - 2.8) / 0.2; gy = 58 + (22 - 58) * u; press = 0; alpha = 0.5; lever = 1; label = tm ? '③ 傾きを戻して' : '③ 高くして'; }
+    else if (T < 3.7) { const u = (T - 3.0) / 0.7; gy = 22 + (90 - 22) * u; lever = 1; label = '③ サッと下へ'; }
+    else { gy = 90; alpha = Math.max(0, 1 - (T - 3.7) / 0.5); lever = 1; }
+    setThumb(tm ? (lever ? 0.3 : 0.85) : lever, true);
+    const p = toScreen(64, gy), rad = view.size * 0.035;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (press && T < 2.8) {
+      const ring = rad * (1.2 + (T % 0.7) * 2);
+      ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(p.x, p.y, ring, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (T >= 3.0 && T < 3.7) {
+      const top = toScreen(64, 22);
+      ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = rad * 0.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(top.x, top.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.strokeStyle = 'rgba(43,29,20,.6)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, press ? rad * 0.85 : rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (label) {
+      ctx.font = '700 15px "Hiragino Sans","Noto Sans JP",sans-serif'; ctx.textAlign = 'center';
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(43,29,20,.85)'; ctx.fillStyle = '#fff';
+      const ly = view.cy + view.rimInner * 0.15 + (gy > 60 ? -view.rimInner * 0.6 : 0);
+      ctx.strokeText(label, view.cx, view.cy - view.rimInner * 0.75); ctx.fillText(label, view.cx, view.cy - view.rimInner * 0.75);
+    }
+    ctx.restore();
+  }
+
+  function toGrid(px, py) {
+    const s = view.rimInner * 2 * (N / 2) / R;
+    return { x: (px - view.cx) / s * N + C - .5, y: (py - view.cy) / s * N + C - .5 };
+  }
+  function toScreen(gx, gy) {
+    const s = view.rimInner * 2 * (N / 2) / R;
+    return { x: (gx + .5 - C) / N * s + view.cx, y: (gy + .5 - C) / N * s + view.cy };
+  }
+
+  // ---------- 操作 ----------
+  let playing = false;
+  function pointerPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    const g = toGrid(e.clientX - rect.left, e.clientY - rect.top);
+    // カップの外に出たら内側に寄せる
+    const dx = g.x + .5 - C, dy = g.y + .5 - C, dist = Math.hypot(dx, dy), lim = R - 4;
+    if (dist > lim) { g.x = C - .5 + dx / dist * lim; g.y = C - .5 + dy / dist * lim; }
+    return g;
+  }
+  canvas.addEventListener('pointerdown', e => {
+    if (!playing) return;
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    const g = pointerPos(e);
+    fingerDown = true;
+    endDemo();
+    if (tiltMode) {
+      // 傾きモード: 指は注ぐ位置を決めるだけ。注ぐかどうかはスマホの傾きで決まる
+      pour.x = g.x; pour.y = g.y;
+      if (!pour.active) { pour.px = g.x; pour.py = g.y; }
+      return;
+    }
+    pour.active = true; pour.speed = 0; pour.hold = 0; pour.cutLen = 0; pour.x = pour.px = g.x; pour.y = pour.py = g.y;
+  });
+  let fingerDown = false;
+  canvas.addEventListener('pointermove', e => {
+    if (!(pour.active && !tiltMode) && !(tiltMode && fingerDown)) return;
+    const g = pointerPos(e);
+    pour.x = g.x; pour.y = g.y;
+  });
+  const endPour = () => { fingerDown = false; if (!tiltMode) pour.active = false; };
+
+  // ピッチャーの高さレバー
+  const lever = document.getElementById('lever'), thumbEl = document.getElementById('thumb');
+  const trackEl = lever.querySelector('.track');
+  function setThumb(h, demo) {
+    thumbEl.style.top = ((1 - h) * 100) + '%';
+    thumbEl.classList.toggle('demo', !!demo);
+  }
+  function setHeight(h) {
+    pour.height = Math.max(0, Math.min(1, h));
+    if (!showDemo) setThumb(pour.height, false);
+  }
+  let leverId = null;
+  const leverMove = e => {
+    const r = trackEl.getBoundingClientRect();
+    setHeight(1 - (e.clientY - r.top) / r.height);
+  };
+  lever.addEventListener('pointerdown', e => {
+    if (!playing) return;
+    e.preventDefault(); lever.setPointerCapture(e.pointerId); leverId = e.pointerId; endDemo(); leverMove(e);
+  });
+  lever.addEventListener('pointermove', e => { if (e.pointerId === leverId) leverMove(e); });
+  lever.addEventListener('pointerup', e => { if (e.pointerId === leverId) leverId = null; });
+  lever.addEventListener('pointercancel', () => { leverId = null; });
+  // PC: ホイールと↑↓キー
+  window.addEventListener('wheel', e => { if (!playing) return; e.preventDefault(); endDemo(); setHeight(pour.height - e.deltaY * 0.0025); }, { passive: false });
+  window.addEventListener('keydown', e => {
+    if (!playing) return;
+    if (e.key === 'ArrowUp' || e.key === 'w') { setHeight(pour.height + 0.2); endDemo(); e.preventDefault(); }
+    if (e.key === 'ArrowDown' || e.key === 's') { setHeight(pour.height - 0.2); endDemo(); e.preventDefault(); }
+  });
+  function endDemo() {
+    if (!showDemo) return;
+    showDemo = false; setThumb(pour.height, false);
+    try { localStorage.setItem('latteDemoSeen', '1'); } catch (_) {}
+  }
+  // ---------- スマホの傾き（ピッチャーに見立てる） ----------
+  // 「はじめる」を押した時の角度を0として、画面の上側を向こうへ倒した角度を測る
+  let tiltRaw = 0, tilt = 0, tiltBase = null, gotOrientation = false;
+  window.addEventListener('deviceorientation', e => {
+    if (e.beta == null) return;
+    gotOrientation = true;
+    if (tiltBase === null) tiltBase = e.beta;
+    tiltRaw = Math.max(0, Math.min(1, (tiltBase - e.beta) / 50));
+  });
+  async function requestTilt() {
+    // iPhone は「はじめる」を押した瞬間に許可を求める必要がある
+    try {
+      if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        const r = await DeviceOrientationEvent.requestPermission();
+        if (r !== 'granted') return false;
+      }
+    } catch (_) { return false; }
+    return true;
+  }
+  function setTiltMode(on) {
+    tiltMode = on;
+    document.body.classList.toggle('tilt', on);
+    document.getElementById('labTop').textContent = on ? '大きく' : '高い';
+    document.getElementById('labBot').textContent = on ? 'まっすぐ' : '低い';
+    document.getElementById('leverCap').innerHTML = on ? 'スマホの<br>傾き' : 'ピッチャー<br>の高さ';
+    thumbEl.textContent = on ? '' : '高さ';
+  }
+  // 傾き → ミルクの出方: 少し傾ける=細く出て沈む / 大きく傾ける=たっぷり出て白が浮く
+  function updateTilt() {
+    if (!tiltMode || !playing) return;
+    tilt += (tiltRaw - tilt) * 0.35;
+    const on = tilt > 0.12;
+    if (on && !pour.active) { pour.active = true; pour.hold = 0; pour.speed = 0; pour.cutLen = 0; pour.px = pour.x; pour.py = pour.y; }
+    if (!on) pour.active = false;
+    pour.flow = Math.min(1, 0.35 + 0.65 * Math.max(0, (tilt - 0.12) / 0.45));
+    pour.height = 1 - Math.max(0, Math.min(1, (tilt - 0.35) / 0.35));
+    if (!showDemo) setThumb(Math.min(1, tilt / 0.9), false);
+  }
+
+  canvas.addEventListener('pointerup', endPour);
+  canvas.addEventListener('pointercancel', endPour);
+
+  // ---------- 採点 ----------
+  function evaluate() {
+    let area = 0, milk = 0, mid = 0, sx = 0, sy = 0;
+    const mask = new Uint8Array(SIZE);
+    for (let k = 0; k < SIZE; k++) {
+      if (!inside[k]) continue;
+      area++;
+      if (d[k] > 0.5) { mask[k] = 1; milk++; sx += k % N; sy += (k / N) | 0; }
+      if (d[k] > 0.2 && d[k] < 0.8) mid++;
+    }
+    const coverage = milk / area;
+    if (milk < 30) return { score: 3, coverage, sym: 0, center: 0, crisp: 0, match: 0, title: 'ミルクが全部沈んだ', heart: false };
+    const mcx = sx / milk, mcy = sy / milk;
+    // 左右対称度: 白い部分を重心の縦線で折り返して重なる割合
+    let inter = 0, uni = 0;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const a = mask[j * N + i];
+      const mi = Math.round(2 * mcx - i);
+      const b = (mi >= 0 && mi < N) ? mask[j * N + mi] : 0;
+      if (a && b) inter++; if (a || b) uni++;
+    }
+    const sym = uni ? inter / uni : 0;
+    const off = Math.hypot(mcx + .5 - C, mcy + .5 - C) / R;
+    const center = Math.max(0, 1 - off * 1.6);
+    const coverScore = coverage < 0.15 ? coverage / 0.15 : coverage <= 0.5 ? 1 : Math.max(0, 1 - (coverage - 0.5) / 0.35);
+    const crisp = Math.max(0, 1 - (mid / Math.max(1, milk)) * 1.5);
+    // お手本との重なり具合（IoU）
+    let ti = 0, tu = 0;
+    for (let k = 0; k < SIZE; k++) {
+      if (!inside[k]) continue;
+      const a = mask[k], b = TARGET[k] > 0.5;
+      if (a && b) ti++; if (a || b) tu++;
+    }
+    const match = tu ? ti / tu : 0;
+    // 形の複雑さ: 輪郭までの距離のばらつき（まん丸だと0に近い）
+    let rs = 0, rs2 = 0, rn = 0;
+    for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
+      const k = j * N + i;
+      if (!mask[k] || (mask[k - 1] && mask[k + 1] && mask[k - N] && mask[k + N])) continue;
+      const r = Math.hypot(i - mcx, j - mcy); rs += r; rs2 += r * r; rn++;
+    }
+    const rm = rs / Math.max(1, rn);
+    const cv = rn ? Math.sqrt(Math.max(0, rs2 / rn - rm * rm)) / Math.max(1, rm) : 0;
+
+    // ハートらしさ: 上側が広く、下側がとがっている
+    const rows = [];
+    let top = N, bottom = -1;
+    for (let j = 0; j < N; j++) {
+      let w = 0;
+      for (let i = 0; i < N; i++) w += mask[j * N + i];
+      rows.push(w);
+      if (w > 0) { top = Math.min(top, j); bottom = Math.max(bottom, j); }
+    }
+    const h = bottom - top + 1;
+    const avgRow = (a, b) => { let s = 0, n = 0; for (let j = Math.round(top + h * a); j < Math.round(top + h * b); j++) { s += rows[j]; n++; } return n ? s / n : 0; };
+    const upper = avgRow(0.15, 0.45), lower = avgRow(0.8, 1.0);
+    // 上端中央の切れ込み（ハートの谷）
+    let notch = 0;
+    const ci = Math.round(mcx);
+    for (let j = top; j < top + h * 0.3; j++) if (!mask[j * N + ci]) notch++;
+    let spine = 0, spineN = 0;
+    for (let j = Math.round(top + h * 0.4); j < Math.round(top + h * 0.8); j++) { spineN++; if (mask[j * N + ci]) spine++; }
+    const heart = sym > 0.6 && upper > lower * 2.2 && notch >= 2 && coverage > 0.08 && spine >= spineN * 0.7;
+
+    // 模様点: ハートなら満点、それ以外は左右対称のまま形が複雑なほど加点
+    const split = !heart && sym > 0.6 && spine < spineN * 0.3;
+    // 配点: お手本との重なり 50 + ハートの形になっているか 35 + 左右対称 15
+    const matchScore = Math.max(0, Math.min(1, (match - 0.6) / 0.35));
+    const shape = heart ? 1 : split ? 0.2 : 0;
+    let score = 100 * (0.5 * matchScore + 0.35 * shape + 0.15 * sym);
+    score = Math.round(Math.max(1, Math.min(100, score)));
+
+    let title;
+    if (coverage > 0.7) title = '真っ白（近づけるのが早すぎ）';
+    else if (heart) title = sym > 0.8 ? '見事なハート' : 'ちょっと照れたハート';
+    else if (split) title = 'まっぷたつのハート';
+    else if (cv < 0.06 && sym > 0.7) title = 'まんまるラテ';
+    else if (cv < 0.13 && sym > 0.7) title = 'しずく型ラテ';
+    else if (sym > 0.75 && center > 0.6) title = '左右対称の芸術';
+    else {
+      const names = ['宇宙クラゲ', 'ねむそうなアザラシ', '溶けかけの雪だるま', '迷子の雲', '謎の生き物', 'ふてくされたひよこ', '月面着陸', 'おばけの家族'];
+      const hash = Math.floor((mcx * 7.3 + mcy * 3.1 + milk * 0.37 + sym * 97) * 1000);
+      title = names[Math.abs(hash) % names.length];
+    }
+    return { score, coverage, sym, center, crisp, cv, match, title, heart };
+  }
+
+  function rankOf(score) {
+    if (score >= 90) return '世界大会級';
+    if (score >= 75) return '看板バリスタ';
+    if (score >= 55) return '一人前';
+    if (score >= 35) return '見習い';
+    return '皿洗いから';
+  }
+
+  // ---------- 結果画像（SNS共有用 1080x1350） ----------
+  function makeResultImage(res) {
+    const W = 1080, H = 1350;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    g.fillStyle = '#2b1d14'; g.fillRect(0, 0, W, H);
+    drawCup(g, W / 2, 560, 1000);
+    g.fillStyle = '#f6efe4'; g.textAlign = 'center';
+    g.font = '700 64px "Hiragino Sans","Noto Sans JP",sans-serif';
+    g.fillText(res.title, W / 2, 1130);
+    g.font = '800 96px "Hiragino Sans","Noto Sans JP",sans-serif';
+    g.fillText(res.score + '点', W / 2 - 150, 1250);
+    // ハンコ風の称号
+    g.save();
+    g.translate(W / 2 + 200, 1220); g.rotate(-0.08);
+    g.strokeStyle = '#d9483b'; g.fillStyle = '#d9483b'; g.lineWidth = 8;
+    g.font = '800 48px "Hiragino Sans","Noto Sans JP",sans-serif';
+    const tw = g.measureText(res.rank).width + 40;
+    g.strokeRect(-tw / 2, -44, tw, 80);
+    g.fillText(res.rank, 0, 14);
+    g.restore();
+    g.fillStyle = 'rgba(246,239,228,.6)';
+    g.font = '400 30px "Hiragino Sans","Noto Sans JP",sans-serif';
+    g.fillText('ラテアート・シミュレーター', W / 2, 1325);
+    return c;
+  }
+
+  // ---------- 画面の流れ ----------
+  const gaugeBar = document.getElementById('gaugeBar');
+  const gaugeText = document.getElementById('gaugeText');
+  const doneBtn = document.getElementById('doneBtn');
+  let lastResult = null, resultBlob = null;
+
+  function newGame() {
+    resetSim(); poured = 0; pour.active = false; playing = true; finished = false;
+    overflow = false; pour.cutDone = false; pour.wig = 0; setHeight(1); guideOn = true;
+    tiltBase = null; tilt = 0; tiltRaw = 0; pour.x = pour.px = 64; pour.y = pour.py = 56; idleAfterCut = 0;
+    let seen = false; try { seen = localStorage.getItem('latteDemoSeen') === '1'; } catch (_) {}
+    showDemo = !seen;
+    document.getElementById('resultOverlay').classList.remove('show');
+  }
+  let finished = false;
+  function finish() {
+    if (finished) return;
+    finished = true; playing = false; pour.active = false; guideOn = false;
+    // 少しだけ流れを落ち着かせてから採点
+    for (let i = 0; i < 20; i++) step();
+    render();
+    const res = evaluate();
+    if (overflow) { res.score = Math.max(1, Math.round(res.score * 0.4)); res.title = 'あふれちゃった'; }
+    res.rank = rankOf(res.score);
+    lastResult = res;
+    const c = makeResultImage(res);
+    document.getElementById('resultImg').src = c.toDataURL('image/jpeg', 0.9);
+    c.toBlob(b => { resultBlob = b; }, 'image/png');
+    document.getElementById('resultBreakdown').textContent =
+      (overflow ? 'カップからあふれました（切るのが遅かった） ・ ' : '') + `お手本との一致 ${Math.round(res.match * 100)}% ・ 左右対称 ${Math.round(res.sym * 100)}%`;
+    updateShareLink();
+    document.getElementById('resultOverlay').classList.add('show');
+  }
+
+  const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  document.getElementById('startBtn').onclick = async () => {
+    let ok = false;
+    if (isTouch && window.DeviceOrientationEvent) ok = await requestTilt();
+    document.getElementById('titleOverlay').classList.remove('show'); newGame();
+    // 1秒以内に傾きの値が届けば傾きモード。届かなければレバーで遊ぶ
+    if (ok) setTimeout(() => {
+      setTiltMode(gotOrientation);
+      if (!gotOrientation) tiltNotice = true;
+    }, 1000);
+    else if (isTouch) tiltNotice = true;
+  };
+  let tiltNotice = false;
+  document.getElementById('resetBtn').onclick = newGame;
+  document.getElementById('againBtn').onclick = newGame;
+  doneBtn.onclick = finish;
+
+  const shareText = () => `ラテアートを描いたら「${lastResult.title}」になった。${lastResult.score}点（${lastResult.rank}）\n#ラテアートシミュレーター`;
+  // シェア: スマホでは画像つきで共有シートを開き、使えない環境では X の投稿画面へのリンクになる
+  const shareBtn = document.getElementById('shareBtn');
+  function updateShareLink() {
+    const url = location.href.split('#')[0];
+    shareBtn.href = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(shareText()) + '&url=' + encodeURIComponent(url);
+  }
+  shareBtn.addEventListener('click', e => {
+    if (!lastResult || !resultBlob || !navigator.canShare) return;
+    let file;
+    try { file = new File([resultBlob], 'latte-art.png', { type: 'image/png' }); } catch (_) { return; }
+    if (!navigator.canShare({ files: [file] })) return;
+    e.preventDefault();
+    navigator.share({ files: [file], text: shareText() }).catch(() => {});
+  });
+  document.getElementById('saveBtn').onclick = () => {
+    if (!resultBlob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(resultBlob); a.download = 'latte-art.png';
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+
+  const guideEl = document.getElementById('guide');
+  let guideKey = '';
+  function updateGuide() {
+    let key, html;
+    const fill = poured / CAPACITY, h = pour.height, tm = tiltMode;
+    let zone = fill < 0.35 ? 0 : (!pour.cutDone && fill < 0.8) ? 1 : 2;
+    if (!playing) { key = 'none'; html = ''; zone = -1; }
+    else if (pour.cutDone) {
+      key = 'done' + tm;
+      html = tm ? '④ スマホをまっすぐ戻すと完成！<small>傾けたままだとあふれます</small>' : '④ 指を離すと完成！<small>触れ続けるとあふれます</small>';
+    } else if (zone === 0) {
+      if (pour.active && h < 0.45) { key = '0w' + tm; html = tm ? '① まだ早い！傾けすぎです<small>浅いうちにたっぷり注ぐと真っ白になります</small>' : '① まだ早い！高さレバーを上げよう<small>浅いうちに近づけると真っ白になります</small>'; }
+      else { key = '0' + tm; html = tm ? '① スマホを少し向こうへ傾けて、細く注ごう<small>ミルクは沈んで茶色のまま。指で注ぐ位置を動かせます</small>' : '① 高くして、カップの真ん中に触れて注ごう<small>ミルクは沈んで茶色のまま。土台づくりです</small>'; }
+    } else if (zone === 1) {
+      if (h > 0.55) { key = '1h' + tm; html = tm ? '② もっと大きく傾けて、たっぷり注ごう<small>白い泡が浮きます</small>' : '② 高さレバーを下げて、低く近づけよう<small>近づけると白い泡が浮きます</small>'; }
+      else { key = '1' + tm; html = '② お手本の丸まで白を広げよう<small>指を左右に小刻みに動かすと広がります</small>'; }
+    } else {
+      key = '2' + tm; html = tm ? '③ 傾きを少し戻して細くし、指で上から下へサッと<small>あふれる前に！</small>' : '③ 高さレバーを上げて、触れたまま上から下へサッと<small>あふれる前に！</small>';
+    }
+    if (tiltNotice && playing && zone === 0 && !pour.active) { key = 'nt'; html = '① 高くして、カップの真ん中に触れて注ごう<small>傾きセンサーが使えないため、レバーで高さを操作します</small>'; }
+    if (key !== guideKey) { guideKey = key; guideEl.innerHTML = html; }
+    for (let z = 0; z < 3; z++) document.getElementById('z' + z).classList.toggle('on', z === zone);
+  }
+
+  function drawPreview() {
+    const pc = document.getElementById('preview'), pg = pc.getContext('2d');
+    const saved = d; d = TARGET; guideOn = false;
+    paintSurface();
+    pg.clearRect(0, 0, pc.width, pc.height);
+    drawCup(pg, pc.width / 2, pc.height / 2, pc.width, false);
+    d = saved;
+  }
+
+  // 利き手: 利き手の指で注ぐ位置を決め、反対の手でスマホを持つ
+  function setHand(h) {
+    const lefty = h === 'L';
+    document.body.classList.toggle('lefty', lefty);
+    document.getElementById('handR').classList.toggle('sel', !lefty);
+    document.getElementById('handL').classList.toggle('sel', lefty);
+    const hold = lefty ? ['右手', '左手', '右端'] : ['左手', '右手', '左端'];
+    document.getElementById('holdText').innerHTML = isTouch
+      ? `${hold[0]}でスマホを持ち、<b>${hold[1]}の人さし指でカップに触れて注ぐ位置</b>を決めます。<b>スマホをピッチャーのように向こうへ傾ける</b>とミルクが出ます。少し傾ける＝細く出て沈む、大きく傾ける＝たっぷり出て白が浮く。<br>傾きセンサーが使えない機種では、${hold[0]}の親指で${hold[2]}のレバーを動かして高さを変えます。`
+      : `${hold[0]}でスマホを持ち、<b>${hold[0]}の親指で${hold[2]}のレバー</b>（ピッチャーの高さ）を動かします。<b>${hold[1]}の人さし指でカップに触れている間</b>、触れた所にミルクが注がれます。`;
+    try { localStorage.setItem('latteHand', h); } catch (_) {}
+    layout();
+  }
+  document.getElementById('handR').onclick = () => setHand('R');
+  document.getElementById('handL').onclick = () => setHand('L');
+
+  // ---------- ループ ----------
+  let acc = 0, last = performance.now();
+  let idleAfterCut = 0;
+  function loop(now) {
+    acc += Math.min(100, now - last); last = now;
+    updateTilt();
+    let steps = 0;
+    while (acc >= 1000 / 60 && steps < 3) {
+      if (playing) step();
+      acc -= 1000 / 60; steps++;
+    }
+    if (steps === 3) acc = 0;
+    const fill = Math.min(1, poured / CAPACITY);
+    gaugeBar.style.width = (fill * 100) + '%';
+    gaugeText.textContent = Math.round(fill * 100) + '%';
+    gaugeBar.classList.toggle('warn', fill > 0.92);
+    doneBtn.disabled = !playing || fill < 0.1;
+    if (playing && fill >= 1) { if (pour.active) overflow = true; finish(); }
+    // 切り終えて注ぐのをやめたら、少し待って自動で完成
+    if (playing && pour.cutDone && !pour.active) { if (++idleAfterCut > 40) finish(); } else idleAfterCut = 0;
+    updateGuide();
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  window.addEventListener('resize', layout);
+  generateTarget(); layout(); drawPreview(); setThumb(1, false);
+  { let h = 'R'; try { h = localStorage.getItem('latteHand') || 'R'; } catch (_) {} setHand(h); }
+  window.__latte = { setPull: (v, w, t, c, cw, cl, cst) => { PULL = v; if (w) PULL_W = w; if (t) THIN = t; if (c !== undefined) CONV = c; if (cw) CONV_W = cw; if (cl) CONV_L = cl; if (cst !== undefined) CONV_START = cst; }, setPull2: (a, w, cb) => { PULL2 = a; PULL2_W = w; if (cb) CONV_BEHIND = cb; }, step, pour, evaluate, get d() { return d; }, N, newGame, finish, get poured() { return poured; }, setHeight, get overflow() { return overflow; }, setGuide: v => { guideOn = v; }, setTiltMode, get tiltMode() { return tiltMode; },  get TARGET() { return TARGET; } };
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
