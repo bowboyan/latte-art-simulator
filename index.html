@@ -273,7 +273,7 @@
       const wP = Math.exp(-dist2 / (2 * sigP * sigP * (1 + early) * (1 + early)));
       d[k] = Math.min(1, d[k] + wD * white * white * 0.9);
       // 高い位置から注ぐと、沈んだミルクでクレマが少し明るくなる
-      mix[k] = Math.min(1, mix[k] + wP * (1 - low) * amount * 0.012);
+      mix[k] = Math.min(1, mix[k] + wP * (1 - low) * amount * 0.02);
       // 細い注ぎ: ミルクの中を通るときだけ細い白線が残る（ハートの中心線）
       if (thin < 0.6) {
         const near = Math.max(d[k], sample(d, i - 3, j), sample(d, i + 3, j));
@@ -473,9 +473,21 @@
       ctx.fillStyle = 'rgba(0,0,0,.18)';
       ctx.beginPath(); ctx.ellipse(p.x + lift * 0.5, p.y + lift * 0.35, w * 1.6, w * 1.1, 0, 0, Math.PI * 2); ctx.fill();
       const g = ctx.createLinearGradient(p.x, p.y - lift, p.x, p.y);
-      g.addColorStop(0, 'rgba(250,244,232,.15)'); g.addColorStop(1, 'rgba(250,244,232,.95)');
+      g.addColorStop(0, 'rgba(250,244,232,.55)'); g.addColorStop(1, 'rgba(250,244,232,.98)');
       ctx.strokeStyle = g; ctx.lineWidth = w; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(p.x - lift * 0.15, p.y - lift); ctx.lineTo(p.x, p.y); ctx.stroke();
+      // 高い所から注いでいる間は、ミルクが潜る所に波紋を出す（注いでいるのに表面が変わらない、と見えないように）
+      if (h > 0.45 && !swiping) {
+        const t = performance.now() / 700;
+        for (let n = 0; n < 3; n++) {
+          const ph = (t + n / 3) % 1;
+          ctx.strokeStyle = `rgba(214,170,120,${(0.55 * (1 - ph)).toFixed(3)})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(p.x, p.y, w * 0.8 + view.size * 0.06 * ph, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(200,150,100,.45)';
+        ctx.beginPath(); ctx.arc(p.x, p.y, w * 0.9, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.restore();
     }
     if (playing && tiltMode && !pour.active) {
