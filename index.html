@@ -218,8 +218,13 @@
 
   function addSource() {
     if (!pour.active) return;
-    const mx = pour.x - pour.px, my = pour.y - pour.py;
-    pour.px = pour.x; pour.py = pour.y;
+    // 注ぎ口は指を追いかける。1コマに動ける量に上限があるので、速すぎる指や
+    // タッチの間隔のばらつきがあっても、一定の速さでなめらかに動く
+    let mx = pour.x - pour.px, my = pour.y - pour.py;
+    const mm = Math.hypot(mx, my);
+    if (mm > 2.4) { mx *= 2.4 / mm; my *= 2.4 / mm; }
+    const ex = pour.px + mx, ey = pour.py + my;
+    pour.px = ex; pour.py = ey;
     // 指の速さは数フレームでならす（タッチイベントの間隔のばらつき対策）
     pour.speed = pour.speed * 0.8 + Math.hypot(mx, my) * 0.2;
     // 押した直後はミルクが出始めるまで少し間がある
@@ -244,14 +249,16 @@
     const sigD = (2.2 + white * 1.6) * (1 + early);
     const sigP = 6.0;
     const r = Math.ceil(sigP * 2.5 * (1 + early));
+    // ゆっくりなぞると引っぱりが強く効きすぎて割れるので、遅いほど弱める
+    const slowK = Math.max(0.35, Math.min(1, Math.hypot(mx, my) / 2.2));
     const mlen = Math.hypot(mx, my), ux = mlen ? mx / mlen : 0, uy = mlen ? my / mlen : 0;
     const cutting = pour.speed > 0.6 && thin < 0.7 && mlen > 0 && pour.cutLen > CONV_START;
-    const ci = Math.round(pour.x), cj = Math.round(pour.y);
+    const ci = Math.round(ex), cj = Math.round(ey);
     for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
       if (i < 0 || j < 0 || i >= N || j >= N) continue;
       const k = j * N + i;
       if (!inside[k]) continue;
-      const dx = i - pour.x, dy = j - pour.y, dist2 = dx * dx + dy * dy, dist = Math.sqrt(dist2) + 1e-4;
+      const dx = i - ex, dy = j - ey, dist2 = dx * dx + dy * dy, dist = Math.sqrt(dist2) + 1e-4;
       const wD = Math.exp(-dist2 / (2 * sigD * sigD));
       const wP = Math.exp(-dist2 / (2 * sigP * sigP * (1 + early) * (1 + early)));
       d[k] = Math.min(1, d[k] + wD * white * white * 0.9);
@@ -269,8 +276,8 @@
       // 指の動きで表面を引っぱる（ハートの切り込み）
       const wC = Math.exp(-dist2 / (2 * PULL_W * PULL_W));
       const wC2 = Math.exp(-dist2 / (2 * PULL2_W * PULL2_W));
-      vx[k] += (wC * PULL + wC2 * PULL2) * mx * pullOn;
-      vy[k] += (wC * PULL + wC2 * PULL2) * my * pullOn;
+      vx[k] += (wC * PULL + wC2 * PULL2) * mx * pullOn * slowK;
+      vy[k] += (wC * PULL + wC2 * PULL2) * my * pullOn * slowK;
       // 細い注ぎで素早く動かすと、流れに両側の泡が引き込まれる（ハートの下側が V 字に絞られる）
       if (cutting) {
         const perp = dx * -uy + dy * ux, along = dx * ux + dy * uy;
@@ -446,6 +453,15 @@
       ctx.beginPath(); ctx.moveTo(p.x - lift * 0.15, p.y - lift); ctx.lineTo(p.x, p.y); ctx.stroke();
       ctx.restore();
     }
+    if (playing && tiltMode && !pour.active) {
+      // 注ぐ位置の目印（注ぎ始める前は点線＝まだ動かせる、注ぎ始めた後は実線＝固定）
+      const p = toScreen(lockPt.x, lockPt.y);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 2;
+      if (!lockPt.locked) ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.arc(p.x, p.y, view.size * 0.03, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
     if (playing && showDemo) drawDemo(performance.now());
   }
 
@@ -457,8 +473,8 @@
     const tm = tiltMode;
     if (T < 1.4) { label = tm ? '① 少し傾けて細く' : '① 高くして注ぐ'; lever = 1; }
     else if (T < 2.8) { label = tm ? '② 大きく傾けて白を出す' : '② 低くして白を出す'; lever = 0; }
-    else if (T < 3.0) { const u = (T - 2.8) / 0.2; gy = 58 + (22 - 58) * u; press = 0; alpha = 0.5; lever = 1; label = tm ? '③ 傾きを戻して' : '③ 高くして'; }
-    else if (T < 3.7) { const u = (T - 3.0) / 0.7; gy = 22 + (90 - 22) * u; lever = 1; label = '③ サッと下へ'; }
+    else if (T < 3.0) { const u = (T - 2.8) / 0.2; gy = 58 + (22 - 58) * u; press = 0; alpha = 0.5; lever = 1; label = tm ? '③ 指で' : '③ 高くして'; }
+    else if (T < 3.7) { const u = (T - 3.0) / 0.7; gy = 22 + (90 - 22) * u; lever = 1; label = tm ? '③ 指でサッと下へ' : '③ サッと下へ'; }
     else { gy = 90; alpha = Math.max(0, 1 - (T - 3.7) / 0.5); lever = 1; }
     setThumb(tm ? (lever ? 0.3 : 0.85) : lever, true);
     const p = toScreen(64, gy), rad = view.size * 0.035;
@@ -507,14 +523,19 @@
   canvas.addEventListener('pointerdown', e => {
     if (!playing) return;
     e.preventDefault();
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     const g = pointerPos(e);
-    fingerDown = true;
+    fingerDown = true; pour.releasing = false;
     endDemo();
     if (tiltMode) {
-      // 傾きモード: 指は注ぐ位置を決めるだけ。注ぐかどうかはスマホの傾きで決まる
-      pour.x = g.x; pour.y = g.y;
-      if (!pour.active) { pour.px = g.x; pour.py = g.y; }
+      if (!lockPt.locked) {
+        // 注ぎ始める前: 触れた所が注ぐ位置になる
+        lockPt.x = pour.x = pour.px = g.x; lockPt.y = pour.y = pour.py = g.y;
+      } else {
+        // 注ぎ始めた後: 指でなぞると「切る」
+        swiping = true; pour.active = false;
+        pour.x = pour.px = g.x; pour.y = pour.py = g.y;
+      }
       return;
     }
     pour.active = true; pour.speed = 0; pour.hold = 0; pour.cutLen = 0; pour.x = pour.px = g.x; pour.y = pour.py = g.y;
@@ -523,9 +544,21 @@
   canvas.addEventListener('pointermove', e => {
     if (!(pour.active && !tiltMode) && !(tiltMode && fingerDown)) return;
     const g = pointerPos(e);
+    if (tiltMode && !lockPt.locked) { lockPt.x = g.x; lockPt.y = g.y; }
     pour.x = g.x; pour.y = g.y;
   });
-  const endPour = () => { fingerDown = false; if (!tiltMode) pour.active = false; };
+  // 指を離しても、注ぎ口が指の位置に追いつくまでは流れ続ける（速くなぞっても最後まで切れる）
+  const endPour = () => {
+    fingerDown = false;
+    if (!tiltMode || swiping) pour.releasing = true;
+  };
+  function checkRelease() {
+    if (!pour.releasing) return;
+    if (pour.active && Math.hypot(pour.x - pour.px, pour.y - pour.py) > 0.5) return;
+    pour.releasing = false;
+    if (!tiltMode) { pour.active = false; return; }
+    if (swiping) { swiping = false; pour.active = false; pour.x = pour.px = lockPt.x; pour.y = pour.py = lockPt.y; }
+  }
 
   // ピッチャーの高さレバー
   const lever = document.getElementById('lever'), thumbEl = document.getElementById('thumb');
@@ -564,12 +597,19 @@
   }
   // ---------- スマホの傾き（ピッチャーに見立てる） ----------
   // 「はじめる」を押した時の角度を0として、画面の上側を向こうへ倒した角度を測る
-  let tiltRaw = 0, tilt = 0, tiltBase = null, gotOrientation = false;
+  let tiltRaw = 0, tilt = 0, tiltBase = null, gotOrientation = false, gammaBase = null, wobRaw = 0;
+  // 注ぐ位置: 最初に注ぎ始めた時点で固定（やり直すまで変わらない）。その後の指は「切る」専用
+  const lockPt = { x: 64, y: 56, locked: false };
+  let swiping = false;
   window.addEventListener('deviceorientation', e => {
     if (e.beta == null) return;
     gotOrientation = true;
     if (tiltBase === null) tiltBase = e.beta;
-    tiltRaw = Math.max(0, Math.min(1, (tiltBase - e.beta) / 50));
+    tiltRaw = Math.max(0, Math.min(1, (tiltBase - e.beta) / 35));
+    if (e.gamma != null) {
+      if (gammaBase === null) gammaBase = e.gamma;
+      wobRaw = Math.max(-1, Math.min(1, (e.gamma - gammaBase) / 12));   // 左右の揺らし
+    }
   });
   async function requestTilt() {
     // iPhone は「はじめる」を押した瞬間に許可を求める必要がある
@@ -593,12 +633,23 @@
   function updateTilt() {
     if (!tiltMode || !playing) return;
     tilt += (tiltRaw - tilt) * 0.35;
-    const on = tilt > 0.12;
-    if (on && !pour.active) { pour.active = true; pour.hold = 0; pour.speed = 0; pour.cutLen = 0; pour.px = pour.x; pour.py = pour.y; }
+    if (swiping) {
+      // 切る: 指でなぞっている間は、細い流れが指についていく
+      if (!pour.active) { pour.active = true; pour.hold = 0; pour.speed = 0; pour.cutLen = 0; }
+      pour.flow = 1; pour.height = 1;
+      return;
+    }
+    // 少し傾ければ出始める（出始めと止めるときで境目を少しずらして、ちらつきを防ぐ）
+    const on = pour.active ? tilt > 0.06 : tilt > 0.1;
+    if (on && !pour.active) { pour.active = true; pour.hold = 0; pour.speed = 0; pour.cutLen = 0; lockPt.locked = true; pour.px = pour.x = lockPt.x; pour.py = pour.y = lockPt.y; }
     if (!on) pour.active = false;
-    pour.flow = Math.min(1, 0.35 + 0.65 * Math.max(0, (tilt - 0.12) / 0.45));
-    pour.height = 1 - Math.max(0, Math.min(1, (tilt - 0.35) / 0.35));
-    if (!showDemo) setThumb(Math.min(1, tilt / 0.9), false);
+    // 傾けるほど量が増えるが、急に増えすぎないよう上限をおさえる
+    pour.flow = 0.3 + 0.5 * Math.max(0, Math.min(1, (tilt - 0.08) / 0.6));
+    // 白が浮き始めるのは約9度、しっかり浮くのは約25度
+    pour.height = 1 - Math.max(0, Math.min(1, (tilt - 0.25) / 0.45));
+    // スマホを左右に揺らすと、注ぎ口も少し揺れる（白が広がる）
+    pour.x = lockPt.x + wobRaw * 2.5; pour.y = lockPt.y;
+    if (!showDemo) setThumb(Math.min(1, tilt / 0.8), false);
   }
 
   canvas.addEventListener('pointerup', endPour);
@@ -735,7 +786,8 @@
   function newGame() {
     resetSim(); poured = 0; pour.active = false; playing = true; finished = false;
     overflow = false; pour.cutDone = false; pour.wig = 0; setHeight(1); guideOn = true;
-    tiltBase = null; tilt = 0; tiltRaw = 0; pour.x = pour.px = 64; pour.y = pour.py = 56; idleAfterCut = 0;
+    tiltBase = null; gammaBase = null; wobRaw = 0; tilt = 0; tiltRaw = 0; pour.x = pour.px = 64; pour.y = pour.py = 56; idleAfterCut = 0;
+    lockPt.x = 64; lockPt.y = 56; lockPt.locked = false; swiping = false; pour.releasing = false;
     let seen = false; try { seen = localStorage.getItem('latteDemoSeen') === '1'; } catch (_) {}
     showDemo = !seen;
     document.getElementById('resultOverlay').classList.remove('show');
@@ -811,12 +863,12 @@
       html = tm ? '④ スマホをまっすぐ戻すと完成！<small>傾けたままだとあふれます</small>' : '④ 指を離すと完成！<small>触れ続けるとあふれます</small>';
     } else if (zone === 0) {
       if (pour.active && h < 0.45) { key = '0w' + tm; html = tm ? '① まだ早い！傾けすぎです<small>浅いうちにたっぷり注ぐと真っ白になります</small>' : '① まだ早い！高さレバーを上げよう<small>浅いうちに近づけると真っ白になります</small>'; }
-      else { key = '0' + tm; html = tm ? '① スマホを少し向こうへ傾けて、細く注ごう<small>ミルクは沈んで茶色のまま。指で注ぐ位置を動かせます</small>' : '① 高くして、カップの真ん中に触れて注ごう<small>ミルクは沈んで茶色のまま。土台づくりです</small>'; }
+      else { key = '0' + tm + lockPt.locked; html = tm ? (lockPt.locked ? '① 少しだけ傾けて、細く注ごう<small>ミルクは沈んで茶色のまま。土台づくりです</small>' : '① カップに触れて注ぐ位置を決め、スマホを少し傾けよう<small>注ぎ始めると位置は固定されます</small>') : '① 高くして、カップの真ん中に触れて注ごう<small>ミルクは沈んで茶色のまま。土台づくりです</small>'; }
     } else if (zone === 1) {
-      if (h > 0.55) { key = '1h' + tm; html = tm ? '② もっと大きく傾けて、たっぷり注ごう<small>白い泡が浮きます</small>' : '② 高さレバーを下げて、低く近づけよう<small>近づけると白い泡が浮きます</small>'; }
-      else { key = '1' + tm; html = '② お手本の丸まで白を広げよう<small>指を左右に小刻みに動かすと広がります</small>'; }
+      if (h > 0.55) { key = '1h' + tm; html = tm ? '② もう少し傾けて、白を出そう<small>傾けすぎると一気に広がります</small>' : '② 高さレバーを下げて、低く近づけよう<small>近づけると白い泡が浮きます</small>'; }
+      else { key = '1' + tm; html = tm ? '② お手本の丸まで白を広げよう<small>スマホを左右に小さく揺らすと広がります</small>' : '② お手本の丸まで白を広げよう<small>指を左右に小刻みに動かすと広がります</small>'; }
     } else {
-      key = '2' + tm; html = tm ? '③ 傾きを少し戻して細くし、指で上から下へサッと<small>あふれる前に！</small>' : '③ 高さレバーを上げて、触れたまま上から下へサッと<small>あふれる前に！</small>';
+      key = '2' + tm; html = tm ? '③ 指でカップを上から下へサッとなぞって切ろう<small>あふれる前に！</small>' : '③ 高さレバーを上げて、触れたまま上から下へサッと<small>あふれる前に！</small>';
     }
     if (tiltNotice && playing && zone === 0 && !pour.active) { key = 'nt'; html = '① 高くして、カップの真ん中に触れて注ごう<small>傾きセンサーが使えないため、レバーで高さを操作します</small>'; }
     if (key !== guideKey) { guideKey = key; guideEl.innerHTML = html; }
@@ -840,7 +892,7 @@
     document.getElementById('handL').classList.toggle('sel', lefty);
     const hold = lefty ? ['右手', '左手', '右端'] : ['左手', '右手', '左端'];
     document.getElementById('holdText').innerHTML = isTouch
-      ? `${hold[0]}でスマホを持ち、<b>${hold[1]}の人さし指でカップに触れて注ぐ位置</b>を決めます。<b>スマホをピッチャーのように向こうへ傾ける</b>とミルクが出ます。少し傾ける＝細く出て沈む、大きく傾ける＝たっぷり出て白が浮く。<br>傾きセンサーが使えない機種では、${hold[0]}の親指で${hold[2]}のレバーを動かして高さを変えます。`
+      ? `${hold[0]}でスマホを持ち、<b>${hold[1]}の人さし指でカップに触れて注ぐ位置</b>を決め、<b>スマホをピッチャーのように向こうへ傾ける</b>とミルクが出ます。少し傾ける＝細く出て沈む、もう少し傾ける＝白が浮く。最後は<b>指でカップを上から下へなぞって切ります</b>。<br>傾きセンサーが使えない機種では、${hold[0]}の親指で${hold[2]}のレバーを動かして高さを変えます。`
       : `${hold[0]}でスマホを持ち、<b>${hold[0]}の親指で${hold[2]}のレバー</b>（ピッチャーの高さ）を動かします。<b>${hold[1]}の人さし指でカップに触れている間</b>、触れた所にミルクが注がれます。`;
     try { localStorage.setItem('latteHand', h); } catch (_) {}
     layout();
@@ -853,6 +905,7 @@
   let idleAfterCut = 0;
   function loop(now) {
     acc += Math.min(100, now - last); last = now;
+    checkRelease();
     updateTilt();
     let steps = 0;
     while (acc >= 1000 / 60 && steps < 3) {
