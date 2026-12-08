@@ -642,7 +642,7 @@
   }
   // ---------- スマホの傾き（ピッチャーに見立てる） ----------
   // 「はじめる」を押した時の角度を0として、画面の上側を向こうへ倒した角度を測る
-  let tiltRaw = 0, tilt = 0, tiltBase = null, gotOrientation = false, gammaBase = null, wobRaw = 0;
+  let tiltRaw = 0, tilt = 0, tiltBase = null, gotOrientation = false, gammaBase = null, wobRaw = 0, lastGamma = 0, wobS = 0;
   // 注ぐ位置: 最初に注ぎ始めた時点で固定（やり直すまで変わらない）。その後の指は「切る」専用
   const lockPt = { x: 64, y: 56, locked: false };
   let swiping = false;
@@ -652,8 +652,12 @@
     if (tiltBase === null) tiltBase = e.beta;
     tiltRaw = Math.max(0, Math.min(1, (tiltBase - e.beta) / 35));
     if (e.gamma != null) {
+      lastGamma = e.gamma;
       if (gammaBase === null) gammaBase = e.gamma;
-      wobRaw = Math.max(-1, Math.min(1, (e.gamma - gammaBase) / 12));   // 左右の揺らし
+      // 左右の傾き → 注ぐ位置の左右移動（約20度で端まで。わずかな手ぶれは無視）
+      let g = e.gamma - gammaBase;
+      g = Math.sign(g) * Math.max(0, Math.abs(g) - 1.5);
+      wobRaw = Math.max(-1, Math.min(1, g / 20));
     }
   });
   async function requestTilt() {
@@ -686,14 +690,19 @@
     }
     // 少し傾ければ出始める（出始めと止めるときで境目を少しずらして、ちらつきを防ぐ）
     const on = pour.active ? tilt > 0.06 : tilt > 0.1;
-    if (on && !pour.active) { pour.active = true; pour.hold = 0; pour.speed = 0; pour.cutLen = 0; lockPt.locked = true; pour.px = pour.x = lockPt.x; pour.py = pour.y = lockPt.y; }
+    if (on && !pour.active && !lockPt.locked) { gammaBase = lastGamma; wobRaw = 0; wobS = 0; }   // 注ぎ始めの持ち方を「まっすぐ」とする
+    // スマホを左右に傾けると、注ぐ位置がその方向へ動く（揺らせば白が広がり、動かせば形が変わる）
+    wobS += (wobRaw - wobS) * 0.3;
+    let tx = lockPt.x + wobS * 22;
+    const lim = R - 8, ddx = tx - (C - .5), ddy = lockPt.y - (C - .5), dl = Math.hypot(ddx, ddy);
+    if (dl > lim) tx = (C - .5) + ddx * Math.sqrt(Math.max(0, lim * lim - ddy * ddy)) / Math.max(1e-3, Math.abs(ddx));
+    if (on && !pour.active) { pour.active = true; pour.hold = 0; pour.speed = 0; pour.cutLen = 0; lockPt.locked = true; pour.px = pour.x = tx; pour.py = pour.y = lockPt.y; }
     if (!on) pour.active = false;
     // 傾けるほど量が増えるが、急に増えすぎないよう上限をおさえる
     pour.flow = 0.55 + 0.45 * Math.max(0, Math.min(1, (tilt - 0.08) / 0.5));
     // 白が浮き始めるのは約9度、しっかり浮くのは約25度
     pour.height = 1 - Math.max(0, Math.min(1, (tilt - 0.25) / 0.45));
-    // スマホを左右に揺らすと、注ぎ口も少し揺れる（白が広がる）
-    pour.x = lockPt.x + wobRaw * 2.5; pour.y = lockPt.y;
+    pour.x = tx; pour.y = lockPt.y;
     if (!showDemo) setThumb(Math.min(1, tilt / 0.8), false);
   }
 
@@ -831,7 +840,7 @@
   function newGame() {
     resetSim(); poured = 0; pour.active = false; playing = true; finished = false;
     overflow = false; pour.cutDone = false; pour.wig = 0; setHeight(1); guideOn = true;
-    tiltBase = null; gammaBase = null; wobRaw = 0; tilt = 0; tiltRaw = 0; pour.x = pour.px = 64; pour.y = pour.py = 56; idleAfterCut = 0;
+    tiltBase = null; gammaBase = null; wobRaw = 0; wobS = 0; tilt = 0; tiltRaw = 0; pour.x = pour.px = 64; pour.y = pour.py = 56; idleAfterCut = 0;
     lockPt.x = 64; lockPt.y = 56; lockPt.locked = false; swiping = false; pour.releasing = false; baseLevel = -1; baseLack = 0;
     let seen = false; try { seen = localStorage.getItem('latteDemoSeen') === '1'; } catch (_) {}
     showDemo = !seen;
@@ -914,7 +923,7 @@
       else { key = '0' + tm + lockPt.locked; html = tm ? (lockPt.locked ? '① 少しだけ傾けて、細く注ごう<small>ミルクは沈んで茶色のまま。ゲージの①が埋まるまで土台づくり</small>' : '① カップに触れて注ぐ位置を決め、スマホを少し傾けよう<small>注ぎ始めると位置は固定されます</small>') : '① 高くして、カップの真ん中に触れて注ごう<small>ミルクは沈んで茶色のまま。ゲージの①が埋まるまで土台づくり</small>'; }
     } else if (zone === 1) {
       if (h > 0.55) { key = '1h' + tm; html = tm ? '② もう少し傾けて、白を出そう<small>傾けすぎると一気に広がります</small>' : '② 高さレバーを下げて、低く近づけよう<small>近づけると白い泡が浮きます</small>'; }
-      else { key = '1' + tm; html = tm ? '② お手本の丸まで白を広げよう<small>スマホを左右に小さく揺らすと広がります</small>' : '② お手本の丸まで白を広げよう<small>指を左右に小刻みに動かすと広がります</small>'; }
+      else { key = '1' + tm; html = tm ? '② お手本の丸まで白を広げよう<small>スマホを左右に傾けると注ぐ位置が動きます。小さく揺らすと広がります</small>' : '② お手本の丸まで白を広げよう<small>指を左右に小刻みに動かすと広がります</small>'; }
     } else {
       key = '2' + tm; html = tm ? '③ 指でカップを上から下へサッとなぞって切ろう<small>あふれる前に！</small>' : '③ 高さレバーを上げて、触れたまま上から下へサッと<small>あふれる前に！</small>';
     }
@@ -938,7 +947,7 @@
     document.body.classList.toggle('lefty', lefty);
     const hold = lefty ? ['右手', '左手', '右端'] : ['左手', '右手', '左端'];
     document.getElementById('holdText').innerHTML = isTouch
-      ? `${hold[0]}でスマホを持ち、<b>${hold[1]}の人さし指でカップに触れて注ぐ位置</b>を決め、<b>スマホをピッチャーのように向こうへ傾ける</b>とミルクが出ます。少し傾ける＝細く出て沈む、もう少し傾ける＝白が浮く。最後は<b>指でカップを上から下へなぞって切ります</b>。<br>傾きセンサーが使えない機種では、${hold[0]}の親指で${hold[2]}のレバーを動かして高さを変えます。`
+      ? `${hold[0]}でスマホを持ち、<b>${hold[1]}の人さし指でカップに触れて注ぎ始める位置</b>を決め、<b>スマホをピッチャーのように向こうへ傾ける</b>とミルクが出ます。少し傾ける＝少なく出て沈む、大きく傾ける＝たっぷり出て白が浮く。<b>左右に傾けると注ぐ位置が動きます</b>。最後は<b>指でカップを上から下へなぞって切ります</b>。<br>傾きセンサーが使えない機種では、${hold[0]}の親指で${hold[2]}のレバーを動かして高さを変えます。`
       : `${hold[0]}でスマホを持ち、<b>${hold[0]}の親指で${hold[2]}のレバー</b>（ピッチャーの高さ）を動かします。<b>${hold[1]}の人さし指でカップに触れている間</b>、触れた所にミルクが注がれます。`;
     layout();
   }
