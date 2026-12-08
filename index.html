@@ -146,6 +146,7 @@
   const C = N / 2;               // カップ中心
   const R = N / 2 - 3;           // カップの内側半径（格子単位）
   const SIZE = N * N;
+  let NOTCH = 12, CLOSE = 1.2;
   const CAPACITY = 440;          // 満杯までの注ぎ量
   // 切る動きの調整値: PULL=流れが表面を引っぱる強さ, THIN=細い注ぎで残る白線, CONV=流れに両側の泡が引き込まれる強さ
   let PULL = 0.9, PULL_W = 4, THIN = 0.7, CONV = 0.8, CONV_W = 12, CONV_L = 9, CONV_START = 26, PULL2 = 0.2, PULL2_W = 9, CONV_BEHIND = 999;
@@ -231,6 +232,13 @@
     pour.hold++;
     const amount = Math.min(1, pour.hold / 12) * (tiltMode ? pour.flow : 1);
     const pullOn = Math.min(1, pour.hold / 3);   // 表面を引っぱる力はすぐに効く
+    // カップの縁（茶色の所）から切り始めても、白い泡に入るまでは引っぱりを弱くする（茶色を引きずり込んでハートが割れるのを防ぐ）
+    // 茶色の所から切り始めた場合、白い泡に入るまでは表面を引っぱらない
+    // （茶色の流れが勢いをつけたまま白に突っ込み、ハートが真っ二つになるのを防ぐ）
+    if (pour.hold === 1) { pour.inMilk = false; pour.milkT = 0; }
+    if (!pour.inMilk && sample(d, ex, ey) > 0.3) { pour.inMilk = true; pour.ex0 = ex; pour.ey0 = ey; }
+    if (pour.inMilk) pour.milkT++;
+    const milkGate = Math.min(1, pour.milkT / 3);
     poured += amount;
     const level = poured / CAPACITY;
     // 高さ: 低いほど白い泡が表面に浮く。高いとミルクは沈む
@@ -243,7 +251,7 @@
     pour.wig *= 0.97;
     const wiggle = Math.min(1, pour.wig / 4);
     // 切る: 高めの位置で速く動かした距離
-    if (pour.height > 0.45 && pour.speed > 0.6) { pour.cutLen += Math.hypot(mx, my); if (pour.cutLen > 15 && level > 0.5) pour.cutDone = true; }
+    if (pour.height > 0.45 && pour.speed > 0.6 && pour.inMilk) { pour.cutLen += Math.hypot(mx, my); if (pour.cutLen > 15 && level > 0.5) pour.cutDone = true; }
     // 液面が浅いうちに近づけると、白が一気に広がって真っ白になる
     const early = level < 0.3 ? (0.3 - level) / 0.3 : 0;
     const sigD = (2.2 + white * 1.6) * (1 + early);
@@ -253,6 +261,8 @@
     const slowK = Math.max(0.35, Math.min(1, Math.hypot(mx, my) / 2.2));
     const mlen = Math.hypot(mx, my), ux = mlen ? mx / mlen : 0, uy = mlen ? my / mlen : 0;
     const cutting = pour.speed > 0.6 && thin < 0.7 && mlen > 0 && pour.cutLen > CONV_START;
+    // 切り込みの後ろ側: 入口から NOTCH より奥では、両側の白が流れの跡を閉じる（どこから切り始めても真っ二つにならない）
+    const closing = pour.speed > 0.6 && thin < 0.7 && mlen > 0 && pour.inMilk && pour.cutLen > NOTCH;
     const ci = Math.round(ex), cj = Math.round(ey);
     for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
       if (i < 0 || j < 0 || i >= N || j >= N) continue;
@@ -276,8 +286,8 @@
       // 指の動きで表面を引っぱる（ハートの切り込み）
       const wC = Math.exp(-dist2 / (2 * PULL_W * PULL_W));
       const wC2 = Math.exp(-dist2 / (2 * PULL2_W * PULL2_W));
-      vx[k] += (wC * PULL + wC2 * PULL2) * mx * pullOn * slowK;
-      vy[k] += (wC * PULL + wC2 * PULL2) * my * pullOn * slowK;
+      vx[k] += (wC * PULL + wC2 * PULL2) * mx * pullOn * slowK * milkGate;
+      vy[k] += (wC * PULL + wC2 * PULL2) * my * pullOn * slowK * milkGate;
       // 細い注ぎで素早く動かすと、流れに両側の泡が引き込まれる（ハートの下側が V 字に絞られる）
       if (cutting) {
         const perp = dx * -uy + dy * ux, along = dx * ux + dy * uy;
@@ -285,6 +295,21 @@
         const sgn = perp > 0 ? 1 : -1;
         const f = wV * CONV * Math.min(1, Math.abs(perp) / 2);
         vx[k] -= sgn * -uy * f; vy[k] -= sgn * ux * f;
+      }
+      if (closing) {
+        const perp = dx * -uy + dy * ux, along = dx * ux + dy * uy;
+        const proj = (i - pour.ex0) * ux + (j - pour.ey0) * uy;
+        if (along < -2 && proj > NOTCH) {
+          const wB = Math.exp(-perp * perp / 72) * Math.exp(-(along + 6) * (along + 6) / 72);
+          const sgn = perp > 0 ? 1 : -1;
+          const f = wB * CLOSE * Math.min(1, Math.abs(perp) / 2);
+          vx[k] -= sgn * -uy * f; vy[k] -= sgn * ux * f;
+          // 流れの真ん中に残る細い茶色の筋も、両側の白で埋める
+          if (Math.abs(perp) < 3) {
+            const side = 0.5 * (sample(d, i - uy * 3, j + ux * 3) + sample(d, i + uy * 3, j - ux * 3));
+            if (side > d[k]) d[k] += (side - d[k]) * 0.25 * wB;
+          }
+        }
       }
     }
   }
@@ -442,7 +467,7 @@
     if (pour.active) {
       // ミルクの流れ: 高いほど細く、注ぎ口の影が離れる
       const p = toScreen(pour.x, pour.y), h = pour.height;
-      const w = view.size * (0.012 + 0.03 * (1 - h)) * Math.max(0.35, 1 - pour.speed / 2);
+      const w = view.size * (tiltMode && !swiping ? (0.016 + 0.026 * Math.max(0, pour.flow - 0.5) / 0.5) : (0.012 + 0.03 * (1 - h))) * Math.max(0.35, 1 - pour.speed / 2);
       const lift = view.size * (0.02 + 0.09 * h);
       ctx.save();
       ctx.fillStyle = 'rgba(0,0,0,.18)';
@@ -624,10 +649,10 @@
   function setTiltMode(on) {
     tiltMode = on;
     document.body.classList.toggle('tilt', on);
-    document.getElementById('labTop').textContent = on ? '大きく' : '高い';
-    document.getElementById('labBot').textContent = on ? 'まっすぐ' : '低い';
+    document.getElementById('labTop').textContent = on ? '多い' : '高い';
+    document.getElementById('labBot').textContent = on ? '少ない' : '低い';
     document.getElementById('leverCap').innerHTML = on ? 'スマホの<br>傾き' : 'ピッチャー<br>の高さ';
-    thumbEl.textContent = on ? '' : '高さ';
+    thumbEl.textContent = on ? '量' : '高さ';
   }
   // 傾き → ミルクの出方: 少し傾ける=細く出て沈む / 大きく傾ける=たっぷり出て白が浮く
   function updateTilt() {
@@ -644,7 +669,7 @@
     if (on && !pour.active) { pour.active = true; pour.hold = 0; pour.speed = 0; pour.cutLen = 0; lockPt.locked = true; pour.px = pour.x = lockPt.x; pour.py = pour.y = lockPt.y; }
     if (!on) pour.active = false;
     // 傾けるほど量が増えるが、急に増えすぎないよう上限をおさえる
-    pour.flow = 0.3 + 0.5 * Math.max(0, Math.min(1, (tilt - 0.08) / 0.6));
+    pour.flow = 0.55 + 0.45 * Math.max(0, Math.min(1, (tilt - 0.08) / 0.5));
     // 白が浮き始めるのは約9度、しっかり浮くのは約25度
     pour.height = 1 - Math.max(0, Math.min(1, (tilt - 0.25) / 0.45));
     // スマホを左右に揺らすと、注ぎ口も少し揺れる（白が広がる）
@@ -929,7 +954,7 @@
   window.addEventListener('resize', layout);
   generateTarget(); layout(); drawPreview(); setThumb(1, false);
   { let h = 'R'; try { h = localStorage.getItem('latteHand') || 'R'; } catch (_) {} setHand(h); }
-  window.__latte = { setPull: (v, w, t, c, cw, cl, cst) => { PULL = v; if (w) PULL_W = w; if (t) THIN = t; if (c !== undefined) CONV = c; if (cw) CONV_W = cw; if (cl) CONV_L = cl; if (cst !== undefined) CONV_START = cst; }, setPull2: (a, w, cb) => { PULL2 = a; PULL2_W = w; if (cb) CONV_BEHIND = cb; }, step, pour, evaluate, get d() { return d; }, N, newGame, finish, get poured() { return poured; }, setHeight, get overflow() { return overflow; }, setGuide: v => { guideOn = v; }, setTiltMode, get tiltMode() { return tiltMode; },  get TARGET() { return TARGET; } };
+  window.__latte = { setClose: (n, c) => { NOTCH = n; CLOSE = c; }, setPull: (v, w, t, c, cw, cl, cst) => { PULL = v; if (w) PULL_W = w; if (t) THIN = t; if (c !== undefined) CONV = c; if (cw) CONV_W = cw; if (cl) CONV_L = cl; if (cst !== undefined) CONV_START = cst; }, setPull2: (a, w, cb) => { PULL2 = a; PULL2_W = w; if (cb) CONV_BEHIND = cb; }, step, pour, evaluate, get d() { return d; }, N, newGame, finish, get poured() { return poured; }, setHeight, get overflow() { return overflow; }, setGuide: v => { guideOn = v; }, setTiltMode, get tiltMode() { return tiltMode; },  get TARGET() { return TARGET; } };
   requestAnimationFrame(loop);
 })();
 </script>
