@@ -145,7 +145,7 @@
   const C = N / 2;               // カップ中心
   const R = N / 2 - 3;           // カップの内側半径（格子単位）
   const SIZE = N * N;
-  let NOTCH = 12, CLOSE = 1.2;
+  let NOTCH = 12, CLOSE = 1.2, FOLLOW = 12;
   // 土台: 白が初めて浮いた時のカップの量。足りないほど白の輪郭がにじむ
   let baseLevel = -1, baseLack = 0;
   const CAPACITY = 440;          // 満杯までの注ぎ量
@@ -262,6 +262,7 @@
     // ゆっくりなぞると引っぱりが強く効きすぎて割れるので、遅いほど弱める
     const slowK = Math.max(0.35, Math.min(1, Math.hypot(mx, my) / 2.2));
     const mlen = Math.hypot(mx, my), ux = mlen ? mx / mlen : 0, uy = mlen ? my / mlen : 0;
+    if (mlen > 0.3) { pour.ux = ux; pour.uy = uy; }
     const cutting = pour.speed > 0.6 && thin < 0.7 && mlen > 0 && pour.cutLen > CONV_START;
     // 切り込みの後ろ側: 入口から NOTCH より奥では、両側の白が流れの跡を閉じる（どこから切り始めても真っ二つにならない）
     const closing = pour.speed > 0.6 && thin < 0.7 && mlen > 0 && pour.inMilk && pour.cutLen > NOTCH;
@@ -570,7 +571,7 @@
     e.preventDefault();
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     const g = pointerPos(e);
-    fingerDown = true; pour.releasing = false;
+    fingerDown = true; pour.releasing = false; pour.followed = false;
     endDemo();
     if (tiltMode) {
       if (!lockPt.locked) {
@@ -600,6 +601,13 @@
   function checkRelease() {
     if (!pour.releasing) return;
     if (pour.active && Math.hypot(pour.x - pour.px, pour.y - pour.py) > 0.5) return;
+    // 切り抜け: 指を離しても、流れは勢いのまま少し先まで進む（ハートの先がとがる）
+    if (pour.active && !pour.followed && pour.inMilk && pour.cutLen > 20 && pour.ux !== undefined) {
+      pour.followed = true;
+      pour.x = pour.px + pour.ux * FOLLOW; pour.y = pour.py + pour.uy * FOLLOW;
+      return;
+    }
+    pour.followed = false;
     pour.releasing = false;
     if (!tiltMode) { pour.active = false; return; }
     if (swiping) { swiping = false; pour.active = false; pour.x = pour.px = lockPt.x; pour.y = pour.py = lockPt.y; }
@@ -920,12 +928,12 @@
       html = tm ? '④ スマホをまっすぐ戻すと完成！<small>傾けたままだとあふれます</small>' : '④ 指を離すと完成！<small>触れ続けるとあふれます</small>';
     } else if (zone === 0) {
       if (pour.active && h < 0.45) { key = '0w' + tm; html = tm ? '① まだ早い！傾けすぎです<small>浅いうちにたっぷり注ぐと真っ白になります</small>' : '① まだ早い！高さレバーを上げよう<small>浅いうちに近づけると真っ白になります</small>'; }
-      else { key = '0' + tm + lockPt.locked; html = tm ? (lockPt.locked ? '① 少しだけ傾けて、細く注ごう<small>ミルクは沈んで茶色のまま。ゲージの①が埋まるまで土台づくり</small>' : '① カップに触れて注ぐ位置を決め、スマホを少し傾けよう<small>注ぎ始めると位置は固定されます</small>') : '① 高くして、カップの真ん中に触れて注ごう<small>ミルクは沈んで茶色のまま。ゲージの①が埋まるまで土台づくり</small>'; }
+      else { key = '0' + tm + lockPt.locked; html = tm ? (lockPt.locked ? '① 少しだけ傾けて、細く注ごう<small>ミルクは沈んで茶色のまま。ゲージの①が埋まるまで土台づくり</small>' : '① 点線の丸（真ん中より少し奥）に触れて、スマホを少し傾けよう<small>手前に余白を残すと、最後にハートの先がとがります</small>') : '① 高くして、カップの真ん中に触れて注ごう<small>ミルクは沈んで茶色のまま。ゲージの①が埋まるまで土台づくり</small>'; }
     } else if (zone === 1) {
       if (h > 0.55) { key = '1h' + tm; html = tm ? '② もう少し傾けて、白を出そう<small>傾けすぎると一気に広がります</small>' : '② 高さレバーを下げて、低く近づけよう<small>近づけると白い泡が浮きます</small>'; }
       else { key = '1' + tm; html = tm ? '② お手本の丸まで白を広げよう<small>スマホを左右に傾けると注ぐ位置が動きます。小さく揺らすと広がります</small>' : '② お手本の丸まで白を広げよう<small>指を左右に小刻みに動かすと広がります</small>'; }
     } else {
-      key = '2' + tm; html = tm ? '③ 指でカップを上から下へサッとなぞって切ろう<small>あふれる前に！</small>' : '③ 高さレバーを上げて、触れたまま上から下へサッと<small>あふれる前に！</small>';
+      key = '2' + tm; html = tm ? '③ 指で上から下へサッとなぞり、ハートの外まで抜けよう<small>下で止めずに抜けると先がとがります。あふれる前に！</small>' : '③ 高さレバーを上げて、触れたまま上から下へサッと<small>あふれる前に！</small>';
     }
     if (tiltNotice && playing && zone === 0 && !pour.active) { key = 'nt'; html = '① 高くして、カップの真ん中に触れて注ごう<small>傾きセンサーが使えないため、レバーで高さを操作します</small>'; }
     if (key !== guideKey) { guideKey = key; guideEl.innerHTML = html; }
@@ -981,7 +989,7 @@
   window.addEventListener('resize', layout);
   generateTarget(); layout(); drawPreview(); setThumb(1, false);
   setHand('R');   // バーは左側に固定
-  window.__latte = { setClose: (n, c) => { NOTCH = n; CLOSE = c; }, setPull: (v, w, t, c, cw, cl, cst) => { PULL = v; if (w) PULL_W = w; if (t) THIN = t; if (c !== undefined) CONV = c; if (cw) CONV_W = cw; if (cl) CONV_L = cl; if (cst !== undefined) CONV_START = cst; }, setPull2: (a, w, cb) => { PULL2 = a; PULL2_W = w; if (cb) CONV_BEHIND = cb; }, step, pour, evaluate, get d() { return d; }, N, newGame, finish, get poured() { return poured; }, setHeight, get overflow() { return overflow; }, setGuide: v => { guideOn = v; }, setTiltMode, get tiltMode() { return tiltMode; },  get TARGET() { return TARGET; }, get baseLack() { return baseLack; } };
+  window.__latte = { setFollow: f => { FOLLOW = f; }, setClose: (n, c) => { NOTCH = n; CLOSE = c; }, setPull: (v, w, t, c, cw, cl, cst) => { PULL = v; if (w) PULL_W = w; if (t) THIN = t; if (c !== undefined) CONV = c; if (cw) CONV_W = cw; if (cl) CONV_L = cl; if (cst !== undefined) CONV_START = cst; }, setPull2: (a, w, cb) => { PULL2 = a; PULL2_W = w; if (cb) CONV_BEHIND = cb; }, step, pour, evaluate, get d() { return d; }, N, newGame, finish, get poured() { return poured; }, setHeight, get overflow() { return overflow; }, setGuide: v => { guideOn = v; }, setTiltMode, get tiltMode() { return tiltMode; },  get TARGET() { return TARGET; }, get baseLack() { return baseLack; } };
   requestAnimationFrame(loop);
 })();
 </script>
